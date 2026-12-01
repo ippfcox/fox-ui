@@ -8,6 +8,10 @@ list(APPEND SRCS
     lvgl/font/lvgl_font_backend.cpp
     lvgl/font/lvgl_font_resource.cpp
     lvgl/font/lvgl_font_access.cpp
+    # widget/
+    widget/widget.cpp
+    lvgl/widget/lvgl_widget_backend.cpp
+    lvgl/widget/lvgl_widget_access.cpp
 )
 
 add_library(${TARGET} ${SRCS})
