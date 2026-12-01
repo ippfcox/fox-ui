@@ -1,8 +1,22 @@
+#include <memory>
 #include "lvgl_widget_backend.hpp"
 #include "lvgl/lvgl.h"
 
 namespace ui
 {
+    using DeleteCallback = std::function<void()>;
+
+    void OnObjectDelete(lv_event_t *event)
+    {
+        auto *callback = static_cast<DeleteCallback *>(lv_event_get_user_data(event));
+        if (!callback)
+            return;
+
+        std::unique_ptr<DeleteCallback> holder(callback);
+        if (*holder)
+            (*holder)();
+    }
+
     NativeWidget LvglWidgetBackend::CreateRoot()
     {
         return lv_obj_create(nullptr);
@@ -23,6 +37,24 @@ namespace ui
         }
 
         return nullptr;
+    }
+
+    bool LvglWidgetBackend::SetDeleteCallback(NativeWidget object, std::function<void()> callback)
+    {
+        if (!object || !callback)
+            return false;
+
+        auto holder = std::unique_ptr<DeleteCallback>(new (std::nothrow) DeleteCallback(std::move(callback)));
+        if (!holder)
+            return false;
+
+        auto *descriptor = lv_obj_add_event_cb(static_cast<lv_obj_t *>(object), OnObjectDelete, LV_EVENT_DELETE, holder.get());
+        if (!descriptor)
+            return false;
+
+        (void)holder.release();
+
+        return true;
     }
 
     void LvglWidgetBackend::Delete(NativeWidget object) noexcept

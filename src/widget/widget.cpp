@@ -4,6 +4,30 @@
 #include "widget_backend.hpp"
 #include "widget_state.hpp"
 
+namespace
+{
+    void RegisterDeleteCallback(const std::shared_ptr<ui::WidgetState> &state)
+    {
+        std::weak_ptr<ui::WidgetState> weak_state = state;
+
+        const bool success = state->Backend()->SetDeleteCallback(state->Object(), [weak_state] {
+            if (auto locked = weak_state.lock())
+                locked->Invalidate();
+        });
+
+        if (!success)
+        {
+            auto backend = state->Backend();
+            auto object = state->Object();
+
+            state->Invalidate();
+            backend->Delete(object);
+
+            throw std::runtime_error("Failed to register widget delete callback");
+        }
+    }
+}
+
 namespace ui
 {
     Widget::Widget(std::shared_ptr<WidgetBackend> backend)
@@ -47,7 +71,7 @@ namespace ui
         try
         {
             state_ = std::make_shared<WidgetState>(backend, object);
-            parent.state_->AddChild(state_);
+            RegisterDeleteCallback(state_);
         }
         catch (...)
         {
@@ -61,19 +85,11 @@ namespace ui
         if (!state_ || !state_->Valid())
             return;
 
-        std::vector<std::shared_ptr<WidgetState>> subtree;
-        state_->CollectSubtree(subtree);
-
         auto backend = state_->Backend();
         NativeWidget object = state_->Object();
 
-        for (const auto &item : subtree)
-            item->Invalidate();
-
+        state_->Invalidate();
         backend->Delete(object);
-
-        for (const auto &item : subtree)
-            item->ReleaseResources();
     }
 
     bool Widget::Valid() const noexcept

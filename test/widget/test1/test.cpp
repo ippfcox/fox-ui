@@ -1,21 +1,31 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <functional>
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
 #include <vector>
 
+#include "lvgl/lvgl.h"
+#include "ui/font/font_manager.hpp"
 #include "ui/widget/widget.hpp"
 #include "widget/widget_backend.hpp"
+
+#include "lvgl/widget/lvgl_widget_access.hpp"
+#include "lvgl/widget/lvgl_widget_backend.hpp"
 
 namespace
 {
     // 用递增整数当作假的 NativeWidget（void*），从不解引用，只做身份比较。
-    // live_ 记录“已创建且未被 Delete”的对象，用于断言没有失控/泄漏的原生对象。
+    // 模拟新后端语义：Delete 递归删除整棵子树，并对子树中每个已注册回调的对象
+    // 触发 delete 回调（对应 LVGL 的 LV_EVENT_DELETE 级联）。
     class MockWidgetBackend : public ui::WidgetBackend
     {
     public:
+        using DeleteCallback = std::function<void()>;
+
         ui::NativeWidget CreateRoot() override
         {
             ++create_root_count_;
@@ -26,7 +36,17 @@ namespace
         {
             ++create_count_;
             parents_.push_back(parent);
-            return fail_create_ ? nullptr : Alloc();
+            return fail_create_ ? nullptr : Alloc(parent);
+        }
+
+        bool SetDeleteCallback(ui::NativeWidget object, DeleteCallback callback) override
+        {
+            if (!object || !callback)
+                return false;
+
+            callbacks_[object] = std::move(callback);
+            ++callback_count_;
+            return true;
         }
 
         void Delete(ui::NativeWidget object) noexcept override
@@ -34,7 +54,15 @@ namespace
             ++delete_count_;
             deleted_.push_back(object);
             log_.push_back("delete");
-            live_.erase(object);
+
+            for (auto *item : SubtreeOf(object))
+            {
+                // 先触发回调（对象“刚被删除”的时刻），再从 live 集合移除
+                if (auto it = callbacks_.find(item); it != callbacks_.end())
+                    it->second();
+
+                live_.erase(item);
+            }
         }
 
         bool IsLive(ui::NativeWidget object) const
@@ -45,26 +73,47 @@ namespace
         int create_root_count_{0};
         int create_count_{0};
         int delete_count_{0};
+        int callback_count_{0};
 
-        bool fail_root_{false};   // 让 CreateRoot 返回 nullptr
-        bool fail_create_{false}; // 让 Create 返回 nullptr
+        bool fail_root_{false};
+        bool fail_create_{false};
 
         ui::NativeWidget last_created_{nullptr};
-        std::vector<ui::NativeWidget> parents_; // Create 收到的 parent 参数序列
-        std::vector<ui::NativeWidget> deleted_; // Delete 收到的对象序列
-        std::vector<std::string> log_;          // 事件顺序：delete / release
+        std::vector<ui::NativeWidget> parents_;
+        std::vector<ui::NativeWidget> deleted_;
+        std::vector<std::string> log_;
         std::set<ui::NativeWidget> live_;
 
     private:
-        ui::NativeWidget Alloc()
+        ui::NativeWidget Alloc(ui::NativeWidget parent = nullptr)
         {
             auto *token = reinterpret_cast<ui::NativeWidget>(++seed_);
             live_.insert(token);
             last_created_ = token;
+
+            if (parent)
+                children_[parent].push_back(token);
+
             return token;
         }
 
+        std::vector<ui::NativeWidget> SubtreeOf(ui::NativeWidget object) const
+        {
+            std::vector<ui::NativeWidget> out{object};
+            if (auto it = children_.find(object); it != children_.end())
+            {
+                for (auto *child : it->second)
+                {
+                    auto sub = SubtreeOf(child);
+                    out.insert(out.end(), sub.begin(), sub.end());
+                }
+            }
+            return out;
+        }
+
         std::uintptr_t seed_{0};
+        std::map<ui::NativeWidget, std::vector<ui::NativeWidget>> children_;
+        std::map<ui::NativeWidget, DeleteCallback> callbacks_;
     };
 
     // 附属资源：析构时向共享 log_ 记一笔，用于验证释放时机
@@ -83,6 +132,63 @@ namespace
 
     private:
         std::vector<std::string> &log_;
+    };
+
+    // 持有一份 Font 并记录“Font 被释放”的时刻，用于验证 FontResource 不早于原生对象删除
+    class FontHolderTracker
+    {
+    public:
+        FontHolderTracker(std::shared_ptr<ui::Font> font, std::vector<std::string> &log)
+            : font_(std::move(font)), log_(log)
+        {
+            log_.push_back("hold_font");
+        }
+
+        ~FontHolderTracker()
+        {
+            log_.push_back("release_font");
+        }
+
+    private:
+        std::shared_ptr<ui::Font> font_;
+        std::vector<std::string> &log_;
+    };
+
+    // 真实 LVGL 后端 + 调用计数（组合委托，LvglWidgetBackend 是 final 不可继承）
+    class CountingLvglBackend : public ui::WidgetBackend
+    {
+    public:
+        ui::NativeWidget CreateRoot() override
+        {
+            ++create_root_count_;
+            return inner_.CreateRoot();
+        }
+
+        ui::NativeWidget Create(ui::WidgetType type, ui::NativeWidget parent) override
+        {
+            ++create_count_;
+            return inner_.Create(type, parent);
+        }
+
+        bool SetDeleteCallback(ui::NativeWidget object, std::function<void()> callback) override
+        {
+            ++callback_count_;
+            return inner_.SetDeleteCallback(object, std::move(callback));
+        }
+
+        void Delete(ui::NativeWidget object) noexcept override
+        {
+            ++delete_count_;
+            inner_.Delete(object);
+        }
+
+        int create_root_count_{0};
+        int create_count_{0};
+        int delete_count_{0};
+        int callback_count_{0};
+
+    private:
+        ui::LvglWidgetBackend inner_;
     };
 
     // Widget 构造函数是 protected 且禁拷贝/禁移动，测试通过派生类构造
@@ -104,10 +210,46 @@ namespace
         {
         }
 
-        using ui::Widget::KeepAlive; // protected 成员，测试中放开以便挂载附属资源
+        using ui::Widget::KeepAlive;
     };
+
+    ui::NativeWidget Native(ui::Widget &widget)
+    {
+        return ui::LvglWidgetAccess::NativeObject(widget);
+    }
+
+    // ---- font 测试辅助（同 font/test1） ----
+    class MockFontResource : public ui::FontResource
+    {
+    public:
+        explicit MockFontResource(int &live_count) : live_count_(live_count) { ++live_count_; }
+        ~MockFontResource() override { --live_count_; }
+
+    private:
+        int &live_count_;
+    };
+
+    class MockFontBackend : public ui::FontBackend
+    {
+    public:
+        std::unique_ptr<ui::FontResource> Create(const std::string &path,
+            const ui::FontDescriptor &descriptor) override
+        {
+            ++create_count_;
+            return std::make_unique<MockFontResource>(live_count_);
+        }
+
+        int create_count_{0};
+        int live_count_{0};
+    };
+
+    bool g_lvgl_inited = false;
 }
 
+// =====================================================================
+// 第一组：原有 9 项（Mock 后端），已按新设计适配：
+// 子级联失效现在由 delete 回调触发，Mock 的 Delete 模拟 LVGL 级联语义
+// =====================================================================
 class WidgetTest : public ::testing::Test
 {
 protected:
@@ -142,6 +284,8 @@ TEST_F(WidgetTest, ChildUsesParentAsNativeParent)
     EXPECT_EQ(backend_->parents_[0], root_obj);
     EXPECT_TRUE(child.Valid());
     EXPECT_EQ(backend_->live_.size(), 2u);
+    // 新设计：每个子对象都会注册删除回调
+    EXPECT_EQ(backend_->callback_count_, 1);
 }
 
 // 测试项3：创建无效父对象的子 Widget，构造抛 invalid_argument
@@ -150,11 +294,11 @@ TEST_F(WidgetTest, ChildOfInvalidParentThrows)
     auto root = std::make_unique<TestWidget>(backend_);
     auto child = std::make_unique<TestWidget>(static_cast<ui::Widget &>(*root));
 
-    root.reset(); // 销毁父对象 → 子 Widget 被置为无效
+    root.reset(); // 销毁父对象 → 级联 delete 回调把子 Widget 置无效
 
     ASSERT_FALSE(child->Valid());
     EXPECT_THROW(TestWidget grandchild(static_cast<ui::Widget &>(*child)), std::invalid_argument);
-    EXPECT_EQ(backend_->create_count_, 1); // 没有产生新的原生对象
+    EXPECT_EQ(backend_->create_count_, 1);
 }
 
 // 测试项4：销毁子 Widget，只删除子对象，父对象不受影响
@@ -177,7 +321,7 @@ TEST_F(WidgetTest, DestroyChildDeletesOnlyChild)
     EXPECT_FALSE(backend_->IsLive(child_obj));
 }
 
-// 测试项5：销毁父 Widget，整棵子树只调用一次 Delete（LVGL 递归删除子对象）
+// 测试项5：销毁父 Widget，只调用一次 Delete；子级联失效由 delete 回调完成
 TEST_F(WidgetTest, DestroyParentDeletesSubtreeWithSingleDelete)
 {
     auto root = std::make_unique<TestWidget>(backend_);
@@ -192,9 +336,11 @@ TEST_F(WidgetTest, DestroyParentDeletesSubtreeWithSingleDelete)
     EXPECT_EQ(backend_->delete_count_, 1);
     ASSERT_EQ(backend_->deleted_.size(), 1u);
     EXPECT_EQ(backend_->deleted_[0], root_obj);
-    // 子/孙对象没有被单独删除
-    EXPECT_TRUE(backend_->IsLive(child_obj));
-    EXPECT_TRUE(backend_->IsLive(grandchild_obj));
+    // 子/孙对象随子树级联销毁，没有被单独 Delete
+    EXPECT_FALSE(backend_->IsLive(child_obj));
+    EXPECT_FALSE(backend_->IsLive(grandchild_obj));
+    EXPECT_FALSE(child->Valid());
+    EXPECT_FALSE(grandchild->Valid());
 }
 
 // 测试项6：父对象销毁后，子 Widget（C++ 对象仍在）Valid() 为 false
@@ -210,7 +356,7 @@ TEST_F(WidgetTest, ChildInvalidAfterParentDestroyed)
     EXPECT_FALSE(grandchild->Valid());
 }
 
-// 测试项7：父对象销毁后再销毁子 Widget，不会重复删除 LVGL 对象
+// 测试项7：父对象销毁后再销毁子 Widget，不会重复删除原生对象
 TEST_F(WidgetTest, DestroyChildAfterParentDoesNotDoubleDelete)
 {
     auto root = std::make_unique<TestWidget>(backend_);
@@ -223,10 +369,10 @@ TEST_F(WidgetTest, DestroyChildAfterParentDoesNotDoubleDelete)
     child.reset();
     grandchild.reset();
 
-    EXPECT_EQ(backend_->delete_count_, 1); // 没有第二次 Delete
+    EXPECT_EQ(backend_->delete_count_, 1);
 }
 
-// 测试项8：销毁 Widget 时，先删除 Native Object，再释放 KeepAlive 的附属资源
+// 测试项8：销毁 Widget 时，先删除原生对象，再释放 KeepAlive 的附属资源
 TEST_F(WidgetTest, DestroyDeletesNativeBeforeReleasingResources)
 {
     TestWidget root(backend_);
@@ -235,31 +381,175 @@ TEST_F(WidgetTest, DestroyDeletesNativeBeforeReleasingResources)
         TestWidget child(static_cast<ui::Widget &>(root));
         auto resource = std::make_shared<ResourceTracker>(backend_->log_);
         child.KeepAlive(resource);
-        resource.reset(); // 只剩 WidgetState 持有
+        resource.reset();
     }
 
     ASSERT_EQ(backend_->log_.size(), 3u);
     EXPECT_EQ(backend_->log_[0], "acquire");
-    EXPECT_EQ(backend_->log_[1], "delete");  // 先删原生对象
-    EXPECT_EQ(backend_->log_[2], "release"); // 后释放附属资源
+    EXPECT_EQ(backend_->log_[1], "delete");
+    EXPECT_EQ(backend_->log_[2], "release");
 }
 
 // 测试项9：Backend 创建失败时抛异常，且不留下未管理的原生对象
 TEST_F(WidgetTest, BackendCreateFailureLeavesNothingUnmanaged)
 {
-    // 根创建失败：CreateRoot 返回 nullptr
     backend_->fail_root_ = true;
     EXPECT_THROW(TestWidget bad_root(backend_), std::runtime_error);
     EXPECT_EQ(backend_->create_root_count_, 1);
     EXPECT_EQ(backend_->delete_count_, 0);
     EXPECT_TRUE(backend_->live_.empty());
 
-    // 子创建失败：Create 返回 nullptr
     backend_->fail_root_ = false;
     TestWidget root(backend_);
     backend_->fail_create_ = true;
     EXPECT_THROW(TestWidget bad_child(static_cast<ui::Widget &>(root)), std::runtime_error);
     EXPECT_EQ(backend_->delete_count_, 0);
-    EXPECT_EQ(backend_->live_.size(), 1u); // 只剩 root，没有失控对象
+    EXPECT_EQ(backend_->live_.size(), 1u);
     EXPECT_TRUE(root.Valid());
+}
+
+// =====================================================================
+// 第二组：新增项，使用真实 LVGL 后端（外部 lv_obj_delete / 事件级联）
+// =====================================================================
+class LvglWidgetTest : public ::testing::Test
+{
+protected:
+    static void SetUpTestSuite()
+    {
+        if (!g_lvgl_inited)
+        {
+            lv_init();
+            lv_display_create(480, 320); // 无 flush 的假显示，仅对象操作
+            g_lvgl_inited = true;
+        }
+    }
+
+    void SetUp() override
+    {
+        backend_ = std::make_shared<CountingLvglBackend>();
+    }
+
+    std::shared_ptr<CountingLvglBackend> backend_;
+};
+
+// 新增项1：主动析构 Widget —— 原生对象恰好被删除一次，且析构内部先 Invalidate
+// 再 Delete（析构后 Widget 本体已不存在，Valid() 不可直接观察；
+// 该顺序由“析构不再触发第二次删除”即新增项5钉死）
+TEST_F(LvglWidgetTest, ActiveDestructDeletesNativeObjectExactlyOnce)
+{
+    auto root = std::make_unique<TestWidget>(backend_);
+    auto child = std::make_unique<TestWidget>(static_cast<ui::Widget &>(*root));
+
+    auto root_obj = Native(*root);
+    ASSERT_NE(root_obj, nullptr);
+    ASSERT_EQ(lv_obj_get_child_count(static_cast<lv_obj_t *>(root_obj)), 1);
+
+    child.reset(); // 主动析构
+
+    EXPECT_EQ(backend_->delete_count_, 1);
+    EXPECT_EQ(lv_obj_get_child_count(static_cast<lv_obj_t *>(root_obj)), 0); // 原生子对象确已消失
+    EXPECT_TRUE(root->Valid());
+}
+
+// 新增项2：外部调用 lv_obj_delete() → Widget.Valid() 变为 false
+TEST_F(LvglWidgetTest, ExternalLvObjDeleteInvalidatesWidget)
+{
+    auto root = std::make_unique<TestWidget>(backend_);
+    auto child = std::make_unique<TestWidget>(static_cast<ui::Widget &>(*root));
+    ASSERT_TRUE(child->Valid());
+
+    auto child_obj = Native(*child);
+    ASSERT_NE(child_obj, nullptr);
+    lv_obj_delete(static_cast<lv_obj_t *>(child_obj)); // 完全绕过 Widget 的外部删除
+
+    EXPECT_FALSE(child->Valid()); // LV_EVENT_DELETE 回调把状态置无效
+    EXPECT_TRUE(root->Valid());
+}
+
+// 新增项3：删除父 Widget → 子 Widget 的 Valid() 变为 false（经 LVGL 级联事件）
+TEST_F(LvglWidgetTest, ParentDestructionInvalidatesChildViaLvgl)
+{
+    auto root = std::make_unique<TestWidget>(backend_);
+    auto child = std::make_unique<TestWidget>(static_cast<ui::Widget &>(*root));
+    auto grandchild = std::make_unique<TestWidget>(static_cast<ui::Widget &>(*child));
+
+    root.reset(); // 一次 lv_obj_delete，LVGL 级联删除子孙
+
+    EXPECT_EQ(backend_->delete_count_, 1);
+    EXPECT_FALSE(child->Valid());
+    EXPECT_FALSE(grandchild->Valid());
+}
+
+// 新增项4：父删除后访问子 Widget → 不访问 LVGL 对象（拿不到原生指针）
+TEST_F(LvglWidgetTest, InvalidChildDoesNotExposeNativeObject)
+{
+    auto root = std::make_unique<TestWidget>(backend_);
+    auto child = std::make_unique<TestWidget>(static_cast<ui::Widget &>(*root));
+
+    auto child_obj = Native(*child);
+    ASSERT_NE(child_obj, nullptr);
+
+    root.reset();
+
+    EXPECT_FALSE(child->Valid());
+    EXPECT_EQ(Native(*child), nullptr); // 已销毁的 lv_obj_t* 绝不外泄
+}
+
+// 新增项5：外部删除后析构 Widget → 不会对原生对象重复删除
+TEST_F(LvglWidgetTest, DestructAfterExternalDeleteDoesNotDoubleDelete)
+{
+    auto root = std::make_unique<TestWidget>(backend_);
+    auto child = std::make_unique<TestWidget>(static_cast<ui::Widget &>(*root));
+
+    auto child_obj = Native(*child);
+    ASSERT_NE(child_obj, nullptr);
+
+    lv_obj_delete(static_cast<lv_obj_t *>(child_obj)); // 外部删除，不经过后端计数
+    ASSERT_EQ(backend_->delete_count_, 0);
+
+    child.reset(); // Widget 析构：状态已无效 → 不应再调 Delete
+    EXPECT_EQ(backend_->delete_count_, 0);
+
+    root.reset();
+    EXPECT_EQ(backend_->delete_count_, 1); // 只有根自己这一次
+}
+
+// 新增项6：Widget 持有 Font（KeepAlive 模拟 Label 持 Font），删除 Widget
+// → FontResource 不提前释放，且释放发生在原生对象删除之后
+TEST_F(WidgetTest, FontHeldByWidgetIsNotReleasedEarly)
+{
+    auto font_backend = std::make_shared<MockFontBackend>();
+    ui::FontManager fm(font_backend);
+
+    ui::FontFamily family;
+    family.name = "Noto";
+    family.faces.push_back({ui::FontStyle::Normal, "/fonts/a.ttf"});
+    ASSERT_TRUE(fm.RegisterFamily(family));
+
+    ui::FontDescriptor desc;
+    desc.family = "Noto";
+    desc.size = 24;
+    auto font = fm.GetFont(desc); // 外部句柄，测试结束前一直持有
+    ASSERT_TRUE(font.has_value());
+    ASSERT_EQ(font_backend->live_count_, 1);
+
+    TestWidget root(backend_);
+    {
+        TestWidget child(static_cast<ui::Widget &>(root));
+        // 模拟 Label 持有 Font：以 Tracker 持一份 Font 拷贝并挂到 Widget 上
+        child.KeepAlive(std::make_shared<FontHolderTracker>(std::make_shared<ui::Font>(*font), backend_->log_));
+    } // child 析构：先删原生对象，后释放 Font 拷贝
+
+    // 顺序：hold_font → delete → release_font（原生对象删除先于 Font 释放）
+    ASSERT_EQ(backend_->log_.size(), 3u);
+    EXPECT_EQ(backend_->log_[0], "hold_font");
+    EXPECT_EQ(backend_->log_[1], "delete");
+    EXPECT_EQ(backend_->log_[2], "release_font");
+
+    // 外部仍持有 Font 句柄 → FontResource 未被释放（不提前释放）
+    EXPECT_EQ(font_backend->live_count_, 1);
+    EXPECT_EQ(font->Size(), 24);
+
+    font.reset(); // 外部句柄也释放后，资源才归零
+    EXPECT_EQ(font_backend->live_count_, 0);
 }
