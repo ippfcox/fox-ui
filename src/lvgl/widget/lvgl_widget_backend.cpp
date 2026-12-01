@@ -25,7 +25,7 @@ namespace ui
         return nullptr;
     }
 
-    void LvglWidgetBackend::Deleta(NativeWidget object) noexcept
+    void LvglWidgetBackend::Delete(NativeWidget object) noexcept
     {
         if (object)
             lv_obj_delete(static_cast<lv_obj_t *>(object));

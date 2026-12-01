@@ -12,7 +12,7 @@
 namespace
 {
     // 用递增整数当作假的 NativeWidget（void*），从不解引用，只做身份比较。
-    // live_ 记录“已创建且未被 Deleta”的对象，用于断言没有失控/泄漏的原生对象。
+    // live_ 记录“已创建且未被 Delete”的对象，用于断言没有失控/泄漏的原生对象。
     class MockWidgetBackend : public ui::WidgetBackend
     {
     public:
@@ -29,7 +29,7 @@ namespace
             return fail_create_ ? nullptr : Alloc();
         }
 
-        void Deleta(ui::NativeWidget object) noexcept override
+        void Delete(ui::NativeWidget object) noexcept override
         {
             ++delete_count_;
             deleted_.push_back(object);
@@ -51,7 +51,7 @@ namespace
 
         ui::NativeWidget last_created_{nullptr};
         std::vector<ui::NativeWidget> parents_; // Create 收到的 parent 参数序列
-        std::vector<ui::NativeWidget> deleted_; // Deleta 收到的对象序列
+        std::vector<ui::NativeWidget> deleted_; // Delete 收到的对象序列
         std::vector<std::string> log_;          // 事件顺序：delete / release
         std::set<ui::NativeWidget> live_;
 
@@ -177,7 +177,7 @@ TEST_F(WidgetTest, DestroyChildDeletesOnlyChild)
     EXPECT_FALSE(backend_->IsLive(child_obj));
 }
 
-// 测试项5：销毁父 Widget，整棵子树只调用一次 Deleta（LVGL 递归删除子对象）
+// 测试项5：销毁父 Widget，整棵子树只调用一次 Delete（LVGL 递归删除子对象）
 TEST_F(WidgetTest, DestroyParentDeletesSubtreeWithSingleDelete)
 {
     auto root = std::make_unique<TestWidget>(backend_);
@@ -223,7 +223,7 @@ TEST_F(WidgetTest, DestroyChildAfterParentDoesNotDoubleDelete)
     child.reset();
     grandchild.reset();
 
-    EXPECT_EQ(backend_->delete_count_, 1); // 没有第二次 Deleta
+    EXPECT_EQ(backend_->delete_count_, 1); // 没有第二次 Delete
 }
 
 // 测试项8：销毁 Widget 时，先删除 Native Object，再释放 KeepAlive 的附属资源

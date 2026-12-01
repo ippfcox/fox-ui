@@ -21,7 +21,7 @@ namespace ui
         }
         catch (...)
         {
-            backend->Deleta(object);
+            backend->Delete(object);
             throw;
         }
     }
@@ -51,7 +51,7 @@ namespace ui
         }
         catch (...)
         {
-            backend->Deleta(object);
+            backend->Delete(object);
             throw;
         }
     }
@@ -70,7 +70,7 @@ namespace ui
         for (const auto &item : subtree)
             item->Invalidate();
 
-        backend->Deleta(object);
+        backend->Delete(object);
 
         for (const auto &item : subtree)
             item->ReleaseResources();

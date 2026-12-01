@@ -9,6 +9,6 @@ namespace ui
     public:
         NativeWidget CreateRoot() override;
         NativeWidget Create(WidgetType type, NativeWidget parent) override;
-        void Deleta(NativeWidget object) noexcept override;
+        void Delete(NativeWidget object) noexcept override;
     };
 }
