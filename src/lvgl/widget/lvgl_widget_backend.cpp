@@ -52,7 +52,7 @@ namespace ui
         if (!descriptor)
             return false;
 
-        (void)holder.release();
+        auto p = holder.release();
 
         return true;
     }
