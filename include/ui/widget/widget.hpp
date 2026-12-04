@@ -22,6 +22,7 @@ namespace ui
         Widget &operator=(Widget &&) = delete;
 
         bool Valid() const noexcept;
+        void LoadAsScreen();
 
     protected:
         explicit Widget(std::shared_ptr<WidgetBackend> backend);

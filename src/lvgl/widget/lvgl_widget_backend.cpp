@@ -57,6 +57,14 @@ namespace ui
         return true;
     }
 
+    void LvglWidgetBackend::LoadScreen(NativeWidget screen)
+    {
+        if (!screen)
+            return;
+
+        lv_screen_load(static_cast<lv_obj_t *>(screen));
+    }
+
     void LvglWidgetBackend::Delete(NativeWidget object) noexcept
     {
         if (object)

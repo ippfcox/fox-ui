@@ -1,0 +1,90 @@
+#include "ui/widget/screen_manager.hpp"
+
+namespace ui
+{
+    ScreenManager::ScreenManager(std::shared_ptr<WidgetBackend> backend)
+        : backend_(backend)
+    {
+        if (!backend_)
+            throw std::invalid_argument("ScreenManager requires a valid backend");
+    }
+
+    ScreenManager::~ScreenManager()
+    {
+        active_ = nullptr;
+        screens_.clear();
+    }
+
+    Screen &ScreenManager::Create(const std::string &name)
+    {
+        if (name.empty())
+            throw std::invalid_argument("Screen name cannot be empty");
+
+        if (screens_.contains(name))
+            throw std::invalid_argument("Screen name already exists");
+
+        auto screen = std::make_unique<Screen>(backend_);
+        auto *result = screen.get();
+
+        screens_.emplace(name, std::move(screen));
+
+        return *result;
+    }
+
+    Screen *ScreenManager::Find(const std::string &name) noexcept
+    {
+        if (!screens_.contains(name))
+            return nullptr;
+
+        return screens_.at(name).get();
+    }
+
+    bool ScreenManager::Load(const std::string &name)
+    {
+        auto *screen = Find(name);
+        if (!screen || !screen->Valid())
+            return false;
+
+        screen->Load();
+        active_ = screen;
+
+        return true;
+    }
+
+    bool ScreenManager::Remove(const std::string &name)
+    {
+        if (!screens_.contains(name))
+            return false;
+
+        Screen *screen = screens_.at(name).get();
+
+        if (active_ == screen)
+        {
+            if (screen->Valid())
+                return false;
+
+            active_ = nullptr;
+        }
+
+        screens_.erase(name);
+
+        return true;
+    }
+
+    Screen *ScreenManager::Active() noexcept
+    {
+        if (active_ && !active_->Valid())
+            active_ = nullptr;
+
+        return active_;
+    }
+
+    const Screen *ScreenManager::Active() const noexcept
+    {
+        if (active_ && !active_->Valid())
+            return nullptr;
+
+        return active_;
+    }
+
+}

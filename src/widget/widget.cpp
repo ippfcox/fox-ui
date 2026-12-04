@@ -97,6 +97,14 @@ namespace ui
         return state_ && state_->Valid();
     }
 
+    void Widget::LoadAsScreen()
+    {
+        if (!state_ || !state_->Valid())
+            throw std::runtime_error("Widget is invalid");
+
+        state_->Backend()->LoadScreen(state_->Object());
+    }
+
     void Widget::KeepAlive(std::shared_ptr<void> resource)
     {
         if (state_ && state_->Valid())

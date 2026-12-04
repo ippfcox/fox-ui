@@ -10,6 +10,7 @@ namespace ui
         NativeWidget CreateRoot() override;
         NativeWidget Create(WidgetType type, NativeWidget parent) override;
         bool SetDeleteCallback(NativeWidget object, std::function<void()> callback) override;
+        void LoadScreen(NativeWidget screen) override;
         void Delete(NativeWidget object) noexcept override;
     };
 }
