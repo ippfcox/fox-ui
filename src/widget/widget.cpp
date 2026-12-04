@@ -42,6 +42,7 @@ namespace ui
         try
         {
             state_ = std::make_shared<WidgetState>(backend, object);
+            RegisterDeleteCallback(state_);
         }
         catch (...)
         {

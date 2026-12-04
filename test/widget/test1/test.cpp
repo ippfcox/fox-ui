@@ -10,6 +10,7 @@
 
 #include "lvgl/lvgl.h"
 #include "ui/font/font_manager.hpp"
+#include "ui/widget/container.hpp"
 #include "ui/widget/screen.hpp"
 #include "ui/widget/screen_manager.hpp"
 #include "ui/widget/widget.hpp"
@@ -301,8 +302,8 @@ TEST_F(WidgetTest, ChildUsesParentAsNativeParent)
     EXPECT_EQ(backend_->parents_[0], root_obj);
     EXPECT_TRUE(child.Valid());
     EXPECT_EQ(backend_->live_.size(), 2u);
-    // 新设计：每个子对象都会注册删除回调
-    EXPECT_EQ(backend_->callback_count_, 1);
+    // 根和子对象各自注册一次删除回调
+    EXPECT_EQ(backend_->callback_count_, 2);
 }
 
 // 测试项3：创建无效父对象的子 Widget，构造抛 invalid_argument
@@ -674,11 +675,14 @@ TEST_F(ScreenManagerTest, RemovePreviousScreenAfterSwitchingActive)
     ASSERT_TRUE(manager_->Load("A"));
     ASSERT_TRUE(manager_->Load("B")); // A 不再是活动 Screen
 
+    const auto a_obj = Native(a);
     EXPECT_TRUE(manager_->Remove("A"));
     EXPECT_EQ(manager_->Find("A"), nullptr);
     EXPECT_EQ(manager_->Active(), &b);
     EXPECT_TRUE(b.Valid());
-    EXPECT_FALSE(a.Valid());
+    // 注意：a 是 manager 内部 unique_ptr 持有的 Screen 的引用，Remove 后已悬垂，
+    // 不可再访问；改从后端观察原生对象确实被删除
+    EXPECT_FALSE(backend_->IsLive(a_obj));
     EXPECT_EQ(backend_->delete_count_, 1); // A 的原生对象已删除
 }
 
@@ -733,4 +737,109 @@ TEST_F(ScreenManagerTest, ManagerDestructionDeletesAllScreens)
         EXPECT_EQ(backend2->delete_count_, 1);
     }
     EXPECT_EQ(backend2->delete_count_, 1); // 析构没有重复删除
+}
+
+// =====================================================================
+// 第四组：Container 层级
+// =====================================================================
+
+class ContainerTest : public ::testing::Test
+{
+protected:
+    void SetUp() override
+    {
+        backend_ = std::make_shared<MockWidgetBackend>();
+        manager_ = std::make_unique<ui::ScreenManager>(backend_);
+    }
+
+    std::shared_ptr<MockWidgetBackend> backend_;
+    std::unique_ptr<ui::ScreenManager> manager_;
+};
+
+// 测试项1：在 Screen 下创建 Container —— 成功
+TEST_F(ContainerTest, CreateContainerUnderScreen)
+{
+    ui::Screen &screen = manager_->Create("S");
+
+    ui::Container container(screen);
+
+    EXPECT_TRUE(container.Valid());
+    EXPECT_EQ(backend_->parents_.size(), 1u);
+    EXPECT_EQ(backend_->parents_[0], Native(screen)); // 父对象即 Screen 的原生对象
+    EXPECT_EQ(backend_->live_.size(), 2u);
+}
+
+// 测试项2：在 Container 下创建 Container —— 成功（可嵌套）
+TEST_F(ContainerTest, CreateContainerUnderContainer)
+{
+    ui::Screen &screen = manager_->Create("S");
+    ui::Container outer(screen);
+
+    ui::Container inner(static_cast<ui::Widget &>(outer));
+
+    EXPECT_TRUE(outer.Valid());
+    EXPECT_TRUE(inner.Valid());
+    ASSERT_EQ(backend_->parents_.size(), 2u);
+    EXPECT_EQ(backend_->parents_[0], Native(screen));
+    EXPECT_EQ(backend_->parents_[1], Native(outer));
+    EXPECT_EQ(backend_->live_.size(), 3u);
+}
+
+// 测试项3：使用已失效的父 Widget 创建 Container —— 抛出异常
+TEST_F(ContainerTest, CreateContainerWithInvalidParentThrows)
+{
+    ui::Screen &screen = manager_->Create("S");
+    auto container = std::make_unique<ui::Container>(screen);
+    ASSERT_TRUE(container->Valid());
+
+    backend_->Delete(Native(*container)); // 父失效
+    ASSERT_FALSE(container->Valid());
+
+    const int before = backend_->create_count_;
+    EXPECT_THROW(ui::Container child(static_cast<ui::Widget &>(*container)), std::invalid_argument);
+    EXPECT_EQ(backend_->create_count_, before); // 没有产生新的原生对象
+}
+
+// 测试项4：删除父 Container —— 子 Container 的 Valid() 变为 false
+TEST_F(ContainerTest, DeletingParentContainerInvalidatesChild)
+{
+    ui::Screen &screen = manager_->Create("S");
+    auto outer = std::make_unique<ui::Container>(screen);
+    auto inner = std::make_unique<ui::Container>(static_cast<ui::Widget &>(*outer));
+    ASSERT_TRUE(inner->Valid());
+
+    outer.reset(); // 删除父
+
+    EXPECT_FALSE(inner->Valid());
+}
+
+// 测试项5：删除 Screen —— 所有后代 Container 失效
+TEST_F(ContainerTest, DeletingScreenInvalidatesAllDescendantContainers)
+{
+    ui::Screen &screen = manager_->Create("S");
+    ui::Container outer(screen);
+    ui::Container inner(static_cast<ui::Widget &>(outer));
+
+    ASSERT_TRUE(outer.Valid());
+    ASSERT_TRUE(inner.Valid());
+
+    EXPECT_TRUE(manager_->Remove("S"));
+
+    EXPECT_FALSE(outer.Valid());
+    EXPECT_FALSE(inner.Valid());
+}
+
+// 测试项6：删除已失效的 Container wrapper —— 不重复删除 LVGL 对象
+TEST_F(ContainerTest, DeletingInvalidatedContainerDoesNotDoubleDelete)
+{
+    ui::Screen &screen = manager_->Create("S");
+    auto container = std::make_unique<ui::Container>(screen);
+
+    backend_->Delete(Native(*container)); // 原生对象先被删掉
+    ASSERT_FALSE(container->Valid());
+    ASSERT_EQ(backend_->delete_count_, 1);
+
+    container.reset(); // 再析构 wrapper
+
+    EXPECT_EQ(backend_->delete_count_, 1); // 没有第二次 Delete
 }
