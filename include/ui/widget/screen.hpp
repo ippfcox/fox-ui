@@ -8,7 +8,7 @@ namespace ui
     {
     public:
         explicit Screen(std::shared_ptr<WidgetBackend> backend);
-        ~Screen();
+        ~Screen() = default;
 
         Screen(const Screen &) = delete;
         Screen &operator=(const Screen &) = delete;

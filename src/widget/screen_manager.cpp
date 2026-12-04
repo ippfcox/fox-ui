@@ -39,6 +39,14 @@ namespace ui
         return screens_.at(name).get();
     }
 
+    const Screen *ScreenManager::Find(const std::string &name) const noexcept
+    {
+        if (!screens_.contains(name))
+            return nullptr;
+
+        return screens_.at(name).get();
+    }
+
     bool ScreenManager::Load(const std::string &name)
     {
         auto *screen = Find(name);
