@@ -10,6 +10,8 @@
 
 #include "lvgl/lvgl.h"
 #include "ui/font/font_manager.hpp"
+#include "ui/widget/screen.hpp"
+#include "ui/widget/screen_manager.hpp"
 #include "ui/widget/widget.hpp"
 #include "widget/widget_backend.hpp"
 
@@ -65,6 +67,12 @@ namespace
             }
         }
 
+        void LoadScreen(ui::NativeWidget screen) override
+        {
+            ++load_count_;
+            loaded_.push_back(screen);
+        }
+
         bool IsLive(ui::NativeWidget object) const
         {
             return live_.count(object) > 0;
@@ -74,6 +82,7 @@ namespace
         int create_count_{0};
         int delete_count_{0};
         int callback_count_{0};
+        int load_count_{0};
 
         bool fail_root_{false};
         bool fail_create_{false};
@@ -82,6 +91,7 @@ namespace
         std::vector<ui::NativeWidget> parents_;
         std::vector<ui::NativeWidget> deleted_;
         std::vector<std::string> log_;
+        std::vector<ui::NativeWidget> loaded_;
         std::set<ui::NativeWidget> live_;
 
     private:
@@ -182,10 +192,17 @@ namespace
             inner_.Delete(object);
         }
 
+        void LoadScreen(ui::NativeWidget screen) override
+        {
+            ++load_count_;
+            inner_.LoadScreen(screen);
+        }
+
         int create_root_count_{0};
         int create_count_{0};
         int delete_count_{0};
         int callback_count_{0};
+        int load_count_{0};
 
     private:
         ui::LvglWidgetBackend inner_;
@@ -552,4 +569,168 @@ TEST_F(WidgetTest, FontHeldByWidgetIsNotReleasedEarly)
 
     font.reset(); // 外部句柄也释放后，资源才归零
     EXPECT_EQ(font_backend->live_count_, 0);
+}
+
+// =====================================================================
+// 第三组：Screen / ScreenManager
+// =====================================================================
+
+class ScreenManagerTest : public ::testing::Test
+{
+protected:
+    void SetUp() override
+    {
+        backend_ = std::make_shared<MockWidgetBackend>();
+        manager_ = std::make_unique<ui::ScreenManager>(backend_);
+    }
+
+    std::shared_ptr<MockWidgetBackend> backend_;
+    std::unique_ptr<ui::ScreenManager> manager_;
+};
+
+// 测试项1：创建两个不同名称的 Screen —— 成功
+TEST_F(ScreenManagerTest, CreateTwoScreensWithDifferentNames)
+{
+    ui::Screen &a = manager_->Create("A");
+    ui::Screen &b = manager_->Create("B");
+
+    EXPECT_NE(&a, &b);
+    EXPECT_TRUE(a.Valid());
+    EXPECT_TRUE(b.Valid());
+    EXPECT_EQ(backend_->create_root_count_, 2);
+    EXPECT_EQ(manager_->Find("A"), &a);
+    EXPECT_EQ(manager_->Find("B"), &b);
+}
+
+// 测试项2：创建重复名称的 Screen —— 抛 std::invalid_argument
+TEST_F(ScreenManagerTest, CreateDuplicateNameThrows)
+{
+    manager_->Create("A");
+
+    EXPECT_THROW(manager_->Create("A"), std::invalid_argument);
+    EXPECT_EQ(backend_->create_root_count_, 1); // 没有创建多余的原生对象
+    EXPECT_EQ(backend_->live_.size(), 1u);
+}
+
+// 测试项3：查找不存在的 Screen —— 返回 nullptr
+TEST_F(ScreenManagerTest, FindUnknownScreenReturnsNullptr)
+{
+    manager_->Create("A");
+
+    EXPECT_EQ(manager_->Find("NoSuchScreen"), nullptr);
+    EXPECT_EQ(manager_->Find(""), nullptr);
+
+    const ui::ScreenManager &const_manager = *manager_;
+    EXPECT_EQ(const_manager.Find("NoSuchScreen"), nullptr);
+}
+
+// 测试项4：加载已注册的 Screen —— Load 成功，Active() 返回对应 Screen
+TEST_F(ScreenManagerTest, LoadRegisteredScreenBecomesActive)
+{
+    ui::Screen &a = manager_->Create("A");
+    ui::Screen &b = manager_->Create("B");
+
+    EXPECT_EQ(manager_->Active(), nullptr); // 初始无活动 Screen
+
+    ASSERT_TRUE(manager_->Load("A"));
+    EXPECT_EQ(manager_->Active(), &a);
+    ASSERT_EQ(backend_->loaded_.size(), 1u);
+    EXPECT_EQ(backend_->loaded_[0], Native(a));
+
+    ASSERT_TRUE(manager_->Load("B"));
+    EXPECT_EQ(manager_->Active(), &b);
+    EXPECT_EQ(backend_->load_count_, 2);
+}
+
+// 测试项5：加载不存在的 Screen —— 返回 false，Active 不变
+TEST_F(ScreenManagerTest, LoadUnknownScreenReturnsFalse)
+{
+    ui::Screen &a = manager_->Create("A");
+    ASSERT_TRUE(manager_->Load("A"));
+
+    EXPECT_FALSE(manager_->Load("NoSuchScreen"));
+    EXPECT_EQ(manager_->Active(), &a);
+    EXPECT_EQ(backend_->load_count_, 1); // 没有额外的加载调用
+}
+
+// 测试项6：删除当前活动 Screen —— 返回 false
+TEST_F(ScreenManagerTest, RemoveActiveScreenReturnsFalse)
+{
+    manager_->Create("A");
+    ASSERT_TRUE(manager_->Load("A"));
+
+    EXPECT_FALSE(manager_->Remove("A"));
+    EXPECT_NE(manager_->Find("A"), nullptr); // 仍然注册
+    EXPECT_NE(manager_->Active(), nullptr);
+    EXPECT_EQ(backend_->delete_count_, 0);
+}
+
+// 测试项7：加载另一个 Screen 后删除原 Screen —— 成功
+TEST_F(ScreenManagerTest, RemovePreviousScreenAfterSwitchingActive)
+{
+    ui::Screen &a = manager_->Create("A");
+    ui::Screen &b = manager_->Create("B");
+
+    ASSERT_TRUE(manager_->Load("A"));
+    ASSERT_TRUE(manager_->Load("B")); // A 不再是活动 Screen
+
+    EXPECT_TRUE(manager_->Remove("A"));
+    EXPECT_EQ(manager_->Find("A"), nullptr);
+    EXPECT_EQ(manager_->Active(), &b);
+    EXPECT_TRUE(b.Valid());
+    EXPECT_FALSE(a.Valid());
+    EXPECT_EQ(backend_->delete_count_, 1); // A 的原生对象已删除
+}
+
+// 测试项8：LVGL 外部删除活动 Screen —— Active() 返回 nullptr
+TEST_F(ScreenManagerTest, ExternalDeleteOfActiveScreenClearsActive)
+{
+    ui::Screen &a = manager_->Create("A");
+    ASSERT_TRUE(manager_->Load("A"));
+    ASSERT_EQ(manager_->Active(), &a);
+
+    // 外部直接删除原生对象（走 LVGL 的级联/事件路径，由 mock 模拟触发删除回调）
+    backend_->Delete(Native(a));
+
+    EXPECT_FALSE(a.Valid());
+    EXPECT_EQ(manager_->Active(), nullptr);
+}
+
+// 测试项9：删除已经被 LVGL 删除的 Screen wrapper —— 不发生重复删除
+TEST_F(ScreenManagerTest, RemoveAlreadyDeletedScreenDoesNotDoubleDelete)
+{
+    ui::Screen &a = manager_->Create("A");
+    ASSERT_TRUE(manager_->Load("A"));
+
+    backend_->Delete(Native(a)); // LVGL 侧已删除
+    ASSERT_FALSE(a.Valid());
+
+    EXPECT_TRUE(manager_->Remove("A")); // 允许移除，因为已失效
+    EXPECT_EQ(manager_->Find("A"), nullptr);
+    EXPECT_EQ(backend_->delete_count_, 1); // 只有外部那一次，没有重复删除
+    EXPECT_EQ(manager_->Active(), nullptr);
+}
+
+// 测试项10：ScreenManager 析构 —— 所有仍有效的 Screen 被销毁
+TEST_F(ScreenManagerTest, ManagerDestructionDeletesAllScreens)
+{
+    manager_->Create("A");
+    manager_->Create("B");
+    manager_->Create("C");
+    ASSERT_EQ(backend_->live_.size(), 3u);
+
+    manager_.reset();
+
+    EXPECT_EQ(backend_->delete_count_, 3); // 每个有效 Screen 恰好删除一次
+    EXPECT_TRUE(backend_->live_.empty());
+
+    // 已由 LVGL 删除的 Screen 不应在析构时再删一次
+    auto backend2 = std::make_shared<MockWidgetBackend>();
+    {
+        ui::ScreenManager m2(backend2);
+        ui::Screen &d = m2.Create("D");
+        backend2->Delete(Native(d)); // 外部删除
+        EXPECT_EQ(backend2->delete_count_, 1);
+    }
+    EXPECT_EQ(backend2->delete_count_, 1); // 析构没有重复删除
 }

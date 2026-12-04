@@ -10,6 +10,8 @@ list(APPEND SRCS
     lvgl/font/lvgl_font_access.cpp
     # widget/
     widget/widget.cpp
+    widget/screen.cpp
+    widget/screen_manager.cpp
     lvgl/widget/lvgl_widget_backend.cpp
     lvgl/widget/lvgl_widget_access.cpp
 )
