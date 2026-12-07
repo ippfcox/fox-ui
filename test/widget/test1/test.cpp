@@ -74,6 +74,18 @@ namespace
             loaded_.push_back(screen);
         }
 
+        void SetText(ui::NativeWidget object, const char *text) override
+        {
+            ++set_text_count_;
+            texts_[object] = text ? text : "";
+        }
+
+        void SetFont(ui::NativeWidget object, ui::NativeFont font) override
+        {
+            ++set_font_count_;
+            fonts_[object] = font;
+        }
+
         bool IsLive(ui::NativeWidget object) const
         {
             return live_.count(object) > 0;
@@ -84,9 +96,14 @@ namespace
         int delete_count_{0};
         int callback_count_{0};
         int load_count_{0};
+        int set_text_count_{0};
+        int set_font_count_{0};
 
         bool fail_root_{false};
         bool fail_create_{false};
+
+        std::map<ui::NativeWidget, std::string> texts_;
+        std::map<ui::NativeWidget, ui::NativeFont> fonts_;
 
         ui::NativeWidget last_created_{nullptr};
         std::vector<ui::NativeWidget> parents_;
@@ -199,11 +216,25 @@ namespace
             inner_.LoadScreen(screen);
         }
 
+        void SetText(ui::NativeWidget object, const char *text) override
+        {
+            ++set_text_count_;
+            inner_.SetText(object, text);
+        }
+
+        void SetFont(ui::NativeWidget object, ui::NativeFont font) override
+        {
+            ++set_font_count_;
+            inner_.SetFont(object, font);
+        }
+
         int create_root_count_{0};
         int create_count_{0};
         int delete_count_{0};
         int callback_count_{0};
         int load_count_{0};
+        int set_text_count_{0};
+        int set_font_count_{0};
 
     private:
         ui::LvglWidgetBackend inner_;
@@ -227,9 +258,13 @@ namespace
             : Widget(parent, type)
         {
         }
-
-        using ui::Widget::KeepAlive;
     };
+
+    // 假的原生字体指针：Mock 后端不解引用，只用来携带生命周期令牌
+    ui::NativeFont FakeNativeFont()
+    {
+        return reinterpret_cast<ui::NativeFont>(static_cast<std::uintptr_t>(0xF0BC));
+    }
 
     ui::NativeWidget Native(ui::Widget &widget)
     {
@@ -398,7 +433,7 @@ TEST_F(WidgetTest, DestroyDeletesNativeBeforeReleasingResources)
     {
         TestWidget child(static_cast<ui::Widget &>(root));
         auto resource = std::make_shared<ResourceTracker>(backend_->log_);
-        child.KeepAlive(resource);
+        child.SetNativeFont(FakeNativeFont(), std::static_pointer_cast<void>(resource));
         resource.reset();
     }
 
@@ -555,7 +590,8 @@ TEST_F(WidgetTest, FontHeldByWidgetIsNotReleasedEarly)
     {
         TestWidget child(static_cast<ui::Widget &>(root));
         // 模拟 Label 持有 Font：以 Tracker 持一份 Font 拷贝并挂到 Widget 上
-        child.KeepAlive(std::make_shared<FontHolderTracker>(std::make_shared<ui::Font>(*font), backend_->log_));
+        auto tracker = std::make_shared<FontHolderTracker>(std::make_shared<ui::Font>(*font), backend_->log_);
+        child.SetNativeFont(FakeNativeFont(), std::static_pointer_cast<void>(tracker));
     } // child 析构：先删原生对象，后释放 Font 拷贝
 
     // 顺序：hold_font → delete → release_font（原生对象删除先于 Font 释放）
