@@ -1,6 +1,8 @@
 set(TARGET fox)
 
 list(APPEND SRCS
+    # context/
+    context/ui_context.cpp
     # core/
     font/font.cpp
     font/font_data.cpp
