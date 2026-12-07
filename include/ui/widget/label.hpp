@@ -7,6 +7,7 @@ namespace ui
 {
     class Label : public Widget
     {
+    public:
         explicit Label(Widget &parent);
         ~Label() override = default;
 
@@ -16,11 +17,11 @@ namespace ui
         void SetText(std::string_view text);
         const std::string &Text() const noexcept;
 
-        void SetFont(const Font &font);
-        const Font &Font() const noexcept;
+        void SetFont(const ui::Font &font);
+        const ui::Font &Font() const noexcept;
 
     private:
         std::string text_;
-        class Font font_;
+        ui::Font font_;
     };
 }

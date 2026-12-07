@@ -11,6 +11,7 @@ list(APPEND SRCS
     # widget/
     widget/widget.cpp
     widget/container.cpp
+    widget/label.cpp
     widget/screen.cpp
     widget/screen_manager.cpp
     lvgl/widget/lvgl_widget_backend.cpp

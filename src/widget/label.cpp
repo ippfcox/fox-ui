@@ -25,7 +25,7 @@ namespace ui
         return text_;
     }
 
-    void Label::SetFont(const class Font &font)
+    void Label::SetFont(const ui::Font &font)
     {
         if (!Valid())
             throw std::runtime_error("Lable is invalid");
@@ -42,7 +42,7 @@ namespace ui
         font_ = font;
     }
 
-    const Font &Label::Font() const noexcept
+    const ui::Font &Label::Font() const noexcept
     {
         return font_;
     }
