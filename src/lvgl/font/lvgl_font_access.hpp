@@ -8,7 +8,7 @@ namespace ui
     class LvglFontAccess
     {
     public:
-        static lv_font_t *NavtiveFont(const Font &font) noexcept;
+        static lv_font_t *NativeFont(const Font &font) noexcept;
 
         static std::shared_ptr<void> LifetimeToken(const Font &font) noexcept;
     };

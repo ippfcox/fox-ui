@@ -3,7 +3,7 @@
 
 namespace ui
 {
-    lv_font_t *LvglFontAccess::NavtiveFont(const Font &font) noexcept
+    lv_font_t *LvglFontAccess::NativeFont(const Font &font) noexcept
     {
         if (!font.data_)
             return nullptr;

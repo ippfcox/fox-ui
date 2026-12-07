@@ -365,7 +365,7 @@ TEST_F(LabelTest, SetValidFontAppliesToLvglObject)
 {
     auto font = GetFont(20);
     ASSERT_TRUE(font.has_value());
-    auto *native_font = ui::LvglFontAccess::NavtiveFont(*font);
+    auto *native_font = ui::LvglFontAccess::NativeFont(*font);
     ASSERT_NE(native_font, nullptr);
     ASSERT_EQ(font_live_count_, 1);
 
@@ -423,7 +423,7 @@ TEST_F(LabelTest, SetFontFromForeignBackendThrows)
     auto font = foreign_manager.GetFont(descriptor);
     ASSERT_TRUE(font.has_value());
     EXPECT_TRUE(font->Valid());
-    EXPECT_EQ(ui::LvglFontAccess::NavtiveFont(*font), nullptr); // 无 LVGL 原生字体
+    EXPECT_EQ(ui::LvglFontAccess::NativeFont(*font), nullptr); // 无 LVGL 原生字体
 
     ui::Label label(*screen_);
     auto *font_before = StyleFont(label);
@@ -444,8 +444,8 @@ TEST_F(LabelTest, ChangeFontAppliesNewAndReleasesOld)
     ASSERT_TRUE(old_font.has_value());
     ASSERT_TRUE(new_font.has_value());
 
-    auto *old_native = ui::LvglFontAccess::NavtiveFont(*old_font);
-    auto *new_native = ui::LvglFontAccess::NavtiveFont(*new_font);
+    auto *old_native = ui::LvglFontAccess::NativeFont(*old_font);
+    auto *new_native = ui::LvglFontAccess::NativeFont(*new_font);
     ASSERT_NE(old_native, nullptr);
     ASSERT_NE(new_native, nullptr);
     ASSERT_NE(old_native, new_native);
@@ -515,7 +515,7 @@ TEST_F(LabelTest, FontResourceNotReleasedWhileLabelWrapperAlive)
         auto label = std::make_unique<ui::Label>(*screen_);
         auto font = GetFont(20);
         ASSERT_TRUE(font.has_value());
-        auto *native_font = ui::LvglFontAccess::NavtiveFont(*font);
+        auto *native_font = ui::LvglFontAccess::NativeFont(*font);
         ASSERT_NE(native_font, nullptr);
 
         label->SetFont(*font);
@@ -571,7 +571,7 @@ TEST_F(LabelTest, DeletingParentContainerInvalidatesLabelAndFontLifecycle)
 
     auto font = GetFont(20);
     ASSERT_TRUE(font.has_value());
-    auto *native_font = ui::LvglFontAccess::NavtiveFont(*font);
+    auto *native_font = ui::LvglFontAccess::NativeFont(*font);
     ASSERT_NE(native_font, nullptr);
 
     label->SetText("child");

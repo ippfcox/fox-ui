@@ -33,7 +33,7 @@ namespace ui
         if (!font.Valid())
             throw std::invalid_argument("Font is invalid");
 
-        void *native_font = LvglFontAccess::NavtiveFont(font);
+        void *native_font = LvglFontAccess::NativeFont(font);
         if (!native_font)
             throw std::invalid_argument("Font is not supported by current backend");
 
