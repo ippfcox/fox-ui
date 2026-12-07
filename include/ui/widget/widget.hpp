@@ -24,11 +24,14 @@ namespace ui
         bool Valid() const noexcept;
         void LoadAsScreen();
 
+        void SetNativeText(const char *text);
+        void SetNativeFont(void * font, std::shared_ptr<void> lifetime);
+
     protected:
         explicit Widget(std::shared_ptr<WidgetBackend> backend);
         explicit Widget(Widget &parent);
         Widget(Widget &parent, WidgetType type);
-        void KeepAlive(std::shared_ptr<void> resource);
+        // void KeepAlive(std::shared_ptr<void> resource);
 
     private:
         std::shared_ptr<WidgetState> state_;

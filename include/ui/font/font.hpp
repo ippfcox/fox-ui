@@ -1,3 +1,5 @@
+#pragma once
+
 #include <memory>
 
 #include "font_descriptor.hpp"
@@ -15,7 +17,7 @@ namespace ui
         int32_t Size() const noexcept;
         int32_t Weight() const noexcept;
         FontStyle Style() const noexcept;
-        std::string Family() const noexcept;
+        std::string Family() const;
 
     private:
         explicit Font(std::shared_ptr<FontData> data);

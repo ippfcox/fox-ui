@@ -37,16 +37,18 @@ namespace ui
             object_ = nullptr;
         }
 
-        void KeepAlive(std::shared_ptr<void> resource)
+        void KeepAlive(const std::string &key, std::shared_ptr<void> resource)
         {
             if (resource)
-                resources_.emplace_back(std::move(resource));
+                resources_.insert_or_assign(key, std::move(resource));
+            else
+                resources_.erase(key);
         }
 
     private:
         std::shared_ptr<WidgetBackend> backend_;
         NativeWidget object_{nullptr};
 
-        std::vector<std::shared_ptr<void>> resources_;
+        std::unordered_map<std::string, std::shared_ptr<void>> resources_;
     };
 }

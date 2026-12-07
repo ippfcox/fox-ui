@@ -12,5 +12,8 @@ namespace ui
         bool SetDeleteCallback(NativeWidget object, std::function<void()> callback) override;
         void LoadScreen(NativeWidget screen) override;
         void Delete(NativeWidget object) noexcept override;
+
+        void SetText(NativeWidget object, const char *text) override;
+        void SetFont(NativeWidget object, NativeFont font) override;
     };
 }

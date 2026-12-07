@@ -9,5 +9,7 @@ namespace ui
     {
     public:
         static lv_font_t *NavtiveFont(const Font &font) noexcept;
+
+        static std::shared_ptr<void> LifetimeToken(const Font &font) noexcept;
     };
 }

@@ -12,4 +12,9 @@ namespace ui
 
         return resource ? resource->NativeFont() : nullptr;
     }
+
+    std::shared_ptr<void> LvglFontAccess::LifetimeToken(const Font &font) noexcept
+    {
+        return font.data_;
+    }
 }

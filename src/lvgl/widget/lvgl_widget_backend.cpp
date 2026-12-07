@@ -34,6 +34,9 @@ namespace ui
         case ui::WidgetType::Object:
             return lv_obj_create(lv_parent);
             break;
+        case ui::WidgetType::Label:
+            return lv_label_create(lv_parent);
+            break;
         }
 
         return nullptr;
@@ -69,5 +72,21 @@ namespace ui
     {
         if (object)
             lv_obj_delete(static_cast<lv_obj_t *>(object));
+    }
+
+    void LvglWidgetBackend::SetText(NativeWidget object, const char *text)
+    {
+        if (!object || !text)
+            return;
+
+        lv_label_set_text(static_cast<lv_obj_t *>(object), text);
+    }
+
+    void LvglWidgetBackend::SetFont(NativeWidget object, NativeFont font)
+    {
+        if (!object || !font)
+            return;
+
+        lv_obj_set_style_text_font(static_cast<lv_obj_t *>(object), static_cast<lv_font_t *>(font), LV_PART_MAIN);
     }
 }

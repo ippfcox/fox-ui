@@ -5,10 +5,12 @@
 namespace ui
 {
     using NativeWidget = void *;
+    using NativeFont = void *;
 
     enum class WidgetType
     {
         Object,
+        Label,
     };
 
     class WidgetBackend
@@ -21,5 +23,8 @@ namespace ui
         virtual bool SetDeleteCallback(NativeWidget object, std::function<void()> callback) = 0;
         virtual void LoadScreen(NativeWidget screen) = 0;
         virtual void Delete(NativeWidget object) noexcept = 0;
+
+        virtual void SetText(NativeWidget object, const char *text) = 0;
+        virtual void SetFont(NativeWidget object, NativeFont font) = 0;
     };
 }

@@ -106,9 +106,30 @@ namespace ui
         state_->Backend()->LoadScreen(state_->Object());
     }
 
-    void Widget::KeepAlive(std::shared_ptr<void> resource)
+    void Widget::SetNativeText(const char *text)
     {
-        if (state_ && state_->Valid())
-            state_->KeepAlive(resource);
+        if (!state_ || !state_->Valid())
+            throw std::runtime_error("Widget is invalid");
+
+        state_->Backend()->SetText(state_->Object(), text);
     }
+
+    void Widget::SetNativeFont(NativeFont font, std::shared_ptr<void> lifetime)
+    {
+        if (!state_ || !state_->Valid())
+            throw std::runtime_error("Widget is invalid");
+
+        if (!font || !lifetime)
+            throw std::runtime_error("Invalid font");
+
+        state_->KeepAlive("font", std::move(lifetime));
+
+        state_->Backend()->SetFont(state_->Object(), font);
+    }
+
+    // void Widget::KeepAlive(std::shared_ptr<void> resource)
+    // {
+    //     if (state_ && state_->Valid())
+    //         state_->KeepAlive(resource);
+    // }
 }

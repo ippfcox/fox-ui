@@ -28,7 +28,7 @@ namespace ui
         return data_ ? data_->Descriptor().style : FontStyle::None;
     }
 
-    std::string Font::Family() const noexcept
+    std::string Font::Family() const
     {
         return data_ ? data_->Descriptor().family : "";
     }
