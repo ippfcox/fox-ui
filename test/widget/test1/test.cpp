@@ -19,6 +19,8 @@
 #include "lvgl/widget/lvgl_widget_access.hpp"
 #include "lvgl/widget/lvgl_widget_backend.hpp"
 
+#include "core/runtime_state.hpp"
+
 namespace
 {
     // 用递增整数当作假的 NativeWidget（void*），从不解引用，只做身份比较。
@@ -572,7 +574,8 @@ TEST_F(LvglWidgetTest, DestructAfterExternalDeleteDoesNotDoubleDelete)
 TEST_F(WidgetTest, FontHeldByWidgetIsNotReleasedEarly)
 {
     auto font_backend = std::make_shared<MockFontBackend>();
-    ui::FontManager fm(font_backend);
+    auto runtime = std::make_shared<ui::RuntimeState>(); // FontManager 需要 RuntimeState
+    ui::FontManager fm(font_backend, runtime);
 
     ui::FontFamily family;
     family.name = "Noto";
@@ -585,6 +588,7 @@ TEST_F(WidgetTest, FontHeldByWidgetIsNotReleasedEarly)
     auto font = fm.GetFont(desc); // 外部句柄，测试结束前一直持有
     ASSERT_TRUE(font.has_value());
     ASSERT_EQ(font_backend->live_count_, 1);
+    ASSERT_EQ(runtime->ResourceCount(), 1u); // FontData 自带一份 RuntimeResource
 
     TestWidget root(backend_);
     {
@@ -606,6 +610,7 @@ TEST_F(WidgetTest, FontHeldByWidgetIsNotReleasedEarly)
 
     font.reset(); // 外部句柄也释放后，资源才归零
     EXPECT_EQ(font_backend->live_count_, 0);
+    EXPECT_EQ(runtime->ResourceCount(), 0u); // 令牌随 FontData 一起归还
 }
 
 // =====================================================================

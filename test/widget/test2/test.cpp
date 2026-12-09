@@ -24,6 +24,8 @@
 #include "lvgl/widget/lvgl_widget_access.hpp"
 #include "lvgl/widget/lvgl_widget_backend.hpp"
 
+#include "core/runtime_state.hpp"
+
 namespace
 {
     bool g_lvgl_inited = false;
@@ -126,8 +128,7 @@ namespace
             --live_count_;
             log_.push_back("release_font");
 
-            if (NativeFont())
-                lv_freetype_font_delete(NativeFont());
+            // lv_font_t 由基类 LvglFontResource 的析构负责释放，这里只统计/记录
         }
 
     private:
@@ -236,7 +237,8 @@ protected:
         backend_ = std::make_shared<RecordingLvglBackend>(log_);
 
         font_backend_ = std::make_shared<MaterialFontBackend>(font_live_count_, log_);
-        font_manager_ = std::make_unique<ui::FontManager>(font_backend_);
+        runtime_ = std::make_shared<ui::RuntimeState>(); // FontManager 需要 RuntimeState
+        font_manager_ = std::make_unique<ui::FontManager>(font_backend_, runtime_);
 
         // 测试依赖仓库自带的 TTF 素材，缺失时给出明确提示
         ASSERT_TRUE(std::filesystem::exists(MaterialFontPath())) << MaterialFontPath();
@@ -286,6 +288,7 @@ protected:
     std::vector<std::string> log_;
     int font_live_count_{0};
 
+    std::shared_ptr<ui::RuntimeState> runtime_;
     std::shared_ptr<RecordingLvglBackend> backend_;
     std::shared_ptr<MaterialFontBackend> font_backend_;
     std::unique_ptr<ui::FontManager> font_manager_;
@@ -389,6 +392,7 @@ TEST_F(LabelTest, SetValidFontAppliesToLvglObject)
     // Label 与外部句柄共同持有 → 字体资源不会被提前释放
     EXPECT_EQ(font_live_count_, 1);
     EXPECT_EQ(font_backend_->create_count_, 1);
+    EXPECT_EQ(runtime_->ResourceCount(), 1u); // FontData 持有一份 RuntimeResource
 }
 
 // 测试项5：设置无效 Font —— 抛出异常，字体与资源都不受影响
@@ -414,7 +418,7 @@ TEST_F(LabelTest, SetInvalidFontThrows)
 TEST_F(LabelTest, SetFontFromForeignBackendThrows)
 {
     auto foreign_backend = std::make_shared<ForeignFontBackend>();
-    ui::FontManager foreign_manager(foreign_backend);
+    ui::FontManager foreign_manager(foreign_backend, runtime_);
     ASSERT_TRUE(foreign_manager.RegisterFamily(MakeFamily("Other", "/fonts/other.ttf")));
 
     ui::FontDescriptor descriptor;
@@ -464,9 +468,11 @@ TEST_F(LabelTest, ChangeFontAppliesNewAndReleasesOld)
     // 旧字体仍被测试的外部句柄持有，此刻不应释放
     EXPECT_EQ(font_backend_->create_count_, 2);
     EXPECT_EQ(font_live_count_, 2);
+    EXPECT_EQ(runtime_->ResourceCount(), 2u); // 每份 FontData 一份令牌
 
     old_font.reset(); // 外部句柄释放 → WidgetState 上的旧令牌已被替换，旧字体随之释放
     EXPECT_EQ(font_live_count_, 1);
+    EXPECT_EQ(runtime_->ResourceCount(), 1u);
     EXPECT_EQ(StyleFont(label), new_native); // 当前字体不受影响
 }
 
@@ -607,4 +613,27 @@ TEST_F(LabelTest, DeletingParentContainerInvalidatesLabelAndFontLifecycle)
     ASSERT_GE(delete_index, 0);
     ASSERT_GE(release_index, 0);
     EXPECT_LT(delete_index, release_index); // 原生对象删除先于字体释放
+}
+
+// 补充项：Label 使用的 Font 占用一份 RuntimeResource，未释放前 Runtime 无法停止
+TEST_F(LabelTest, LabelFontBlocksRuntimeUntilLabelReleased)
+{
+    auto label = std::make_unique<ui::Label>(*screen_);
+    auto font = GetFont(20);
+    ASSERT_TRUE(font.has_value());
+
+    label->SetFont(*font);
+    font.reset(); // 只剩 Label 一侧（WidgetState 令牌 + Label::font_）持有
+    ASSERT_EQ(runtime_->ResourceCount(), 1u);
+
+    runtime_->BeginShutdown();
+    EXPECT_FALSE(runtime_->TryStop()); // 字体仍被 Label 使用，不能停止
+
+    label.reset(); // Label 析构 → 字体引用释放 → 令牌归还（ShuttingDown 中允许销毁）
+
+    EXPECT_EQ(font_live_count_, 0);
+    EXPECT_EQ(runtime_->ResourceCount(), 0u);
+
+    EXPECT_TRUE(runtime_->TryStop());
+    EXPECT_EQ(runtime_->Phase(), ui::RuntimePhase::Stopped);
 }

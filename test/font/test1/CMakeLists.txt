@@ -9,6 +9,7 @@ add_executable(${TARGET} ${SRCS})
 target_include_directories(${TARGET}
     PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../../../include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../../src
 )
 
 target_link_directories(${TARGET}

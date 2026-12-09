@@ -455,7 +455,7 @@ TEST_F(UIContextTest, FontHandleKeepsFontBackendAliveAfterContextDestroyed)
     EXPECT_EQ(font_stats_.live_count, 1);
     EXPECT_EQ(IndexOfTag("~font_backend"), -1);
 
-    font.reset(); // 最后一个引用消失 → 字体资源先释放，随后后端释放
+    EXPECT_NO_THROW(font.reset()); // ~FontData 会 CheckCanDestroy：Context 内部 RuntimeState 仍是 Running
 
     EXPECT_EQ(font_stats_.live_count, 0);
     EXPECT_TRUE(font_weak.expired());
