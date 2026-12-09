@@ -4,6 +4,9 @@ list(APPEND SRCS
     # context/
     context/ui_context.cpp
     # core/
+    core/runtime_resource.cpp
+    core/runtime_state.cpp
+    # font
     font/font.cpp
     font/font_data.cpp
     font/font_manager.cpp
