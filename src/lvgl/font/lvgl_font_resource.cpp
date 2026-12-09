@@ -9,6 +9,11 @@ namespace ui
 
     LvglFontResource::~LvglFontResource()
     {
+        if (font_)
+        {
+            lv_freetype_font_delete(font_);
+            font_ = nullptr;
+        }
     }
 
     lv_font_t *LvglFontResource::NativeFont() const noexcept

@@ -3,7 +3,7 @@
 
 namespace ui
 {
-    std::unique_ptr<FontResource> FontBackend::Create(const std::string &path, const FontDescriptor &descriptor)
+    std::unique_ptr<FontResource> LvglFontBackend::Create(const std::string &path, const FontDescriptor &descriptor)
     {
         lv_font_info_t info;
         lv_freetype_init_font_info(&info);
