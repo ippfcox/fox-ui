@@ -7,11 +7,13 @@
 namespace ui
 {
     class FontManagerImpl;
+    class RuntimeState;
 
     class FontManager
     {
     public:
-        explicit FontManager(std::shared_ptr<FontBackend> backend);
+        FontManager(std::shared_ptr<FontBackend> backend,
+            std::shared_ptr<RuntimeState> runtime);
         ~FontManager();
 
         FontManager(const FontManager &) = delete;

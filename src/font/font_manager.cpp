@@ -8,14 +8,17 @@ namespace ui
     struct FontManagerImpl
     {
         std::shared_ptr<FontBackend> backend;
+        std::shared_ptr<RuntimeState> runtime;
         std::unordered_map<std::string, FontFamily> families;
         std::unordered_map<FontDescriptor, std::weak_ptr<FontData>, FontDescriptorHash> cache;
     };
 
-    FontManager::FontManager(std::shared_ptr<FontBackend> backend)
+    FontManager::FontManager(std::shared_ptr<FontBackend> backend,
+        std::shared_ptr<RuntimeState> runtime)
         : impl_(std::make_unique<FontManagerImpl>())
     {
         impl_->backend = backend;
+        impl_->runtime = runtime;
     }
 
     FontManager::~FontManager()
@@ -75,8 +78,9 @@ namespace ui
 
     std::optional<Font> FontManager::GetFont(const FontDescriptor &descriptor)
     {
-        if (!impl_ || !impl_->backend)
+        if (!impl_ || !impl_->backend || !impl_->runtime)
             return std::nullopt;
+        impl_->runtime->CheckCanCreate();
 
         if (descriptor.family.empty() ||
             descriptor.size <= 0 ||
@@ -104,9 +108,14 @@ namespace ui
         if (face_it == family.faces.end())
             return std::nullopt;
 
-        auto resource = impl_->backend->Create(face_it->path, descriptor);
+        RuntimeResource runtime_resource(impl_->runtime);
 
-        auto data = std::make_shared<FontData>(descriptor, impl_->backend, std::move(resource));
+        auto resource = impl_->backend->Create(face_it->path, descriptor);
+        if (!resource)
+            return std::nullopt;
+
+        auto data = std::make_shared<FontData>(descriptor, impl_->backend,
+            impl_->runtime, std::move(runtime_resource), std::move(resource));
 
         impl_->cache.emplace(descriptor, data);
 

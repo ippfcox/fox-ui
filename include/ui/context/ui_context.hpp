@@ -4,6 +4,7 @@
 
 namespace ui
 {
+    class RuntimeState;
     class FontManager;
     class ScreenManager;
     class WidgetBackend;
@@ -28,6 +29,8 @@ namespace ui
         const ScreenManager &Screens() const noexcept;
 
     private:
+        std::shared_ptr<RuntimeState> runtime_state_;
+
         std::shared_ptr<WidgetBackend> widget_backend_;
         std::shared_ptr<FontBackend> font_backend_;
 
