@@ -455,7 +455,8 @@ TEST_F(UIContextTest, FontHandleKeepsFontBackendAliveAfterContextDestroyed)
     EXPECT_EQ(font_stats_.live_count, 1);
     EXPECT_EQ(IndexOfTag("~font_backend"), -1);
 
-    EXPECT_NO_THROW(font.reset()); // ~FontData 会 CheckCanDestroy：Context 内部 RuntimeState 仍是 Running
+    // Context 析构后 Runtime 进入 ShuttingDown，外部 Font 仍可正常销毁（CheckCanDestroy 允许）
+    EXPECT_NO_THROW(font.reset());
 
     EXPECT_EQ(font_stats_.live_count, 0);
     EXPECT_TRUE(font_weak.expired());
@@ -482,4 +483,73 @@ TEST_F(UIContextTest, TwoContextsHaveIndependentManagers)
 
     EXPECT_EQ(widget_stats_.create_root_count, 2); // first/second 各一个 Screen
     EXPECT_EQ(font_stats_.create_count, 0);        // RegisterFamily 不创建字体资源
+}
+
+// ===== UIContext::Shutdown() =====
+
+// Shutdown 项1：正常 Shutdown —— 清空两个 Manager 并停止 Runtime
+TEST_F(UIContextTest, ShutdownClearsManagersAndStopsRuntime)
+{
+    ui::UIContext context(widget_backend_, font_backend_);
+
+    ASSERT_TRUE(context.Fonts().RegisterFamily(
+        MakeFamily("Noto", "/fonts/noto.ttf")));
+
+    context.Screens().Create("A");
+    context.Screens().Create("B");
+
+    ASSERT_EQ(widget_stats_.live.size(), 2u);
+
+    EXPECT_TRUE(context.Shutdown()); // 无字体资源 → TryStop 成功
+
+    EXPECT_EQ(widget_stats_.delete_count, 2);
+    EXPECT_TRUE(widget_stats_.live.empty());
+
+    EXPECT_FALSE(context.Fonts().HasFamily("Noto"));
+    EXPECT_FALSE(context.Fonts().RegisterFamily(
+        MakeFamily("Other", "/fonts/other.ttf"))); // FontManager 已 Shutdown
+
+    EXPECT_EQ(context.Screens().Find("A"), nullptr);
+    EXPECT_EQ(context.Screens().Find("B"), nullptr);
+    EXPECT_EQ(context.Screens().Active(), nullptr);
+
+    // Runtime 已 Stopped：再创建 Screen 被拒绝
+    EXPECT_THROW(context.Screens().Create("C"), std::logic_error);
+}
+
+// Shutdown 项2：外部 Font 阻止 Runtime 停止 —— 释放后再次 Shutdown 才完成
+TEST_F(UIContextTest, ExternalFontDelaysShutdownCompletion)
+{
+    ui::UIContext context(widget_backend_, font_backend_);
+
+    ASSERT_TRUE(context.Fonts().RegisterFamily(
+        MakeFamily("Noto", "/fonts/noto.ttf")));
+
+    auto font = context.Fonts().GetFont(MakeDesc("Noto"));
+    ASSERT_TRUE(font.has_value());
+
+    EXPECT_FALSE(context.Shutdown()); // FontData 仍持有资源 → TryStop 失败
+
+    EXPECT_EQ(widget_stats_.live.size(), 0u);
+    EXPECT_EQ(font_stats_.live_count, 1);
+    EXPECT_TRUE(font->Valid()); // ShuttingDown 中外部 Font 依然有效
+
+    font.reset(); // ~FontData：CheckCanDestroy 允许 ShuttingDown，令牌归还
+
+    EXPECT_TRUE(context.Shutdown()); // 资源归零 → 这次才真正停止
+    EXPECT_EQ(font_stats_.live_count, 0);
+}
+
+// Shutdown 项3：重复 Shutdown —— 幂等，不重复删除资源
+TEST_F(UIContextTest, ShutdownIsIdempotent)
+{
+    ui::UIContext context(widget_backend_, font_backend_);
+
+    context.Screens().Create("A");
+
+    EXPECT_TRUE(context.Shutdown());
+    EXPECT_TRUE(context.Shutdown()); // Stopped 态再 Shutdown：BeginShutdown 不回退，TryStop 仍 true
+
+    EXPECT_EQ(widget_stats_.delete_count, 1); // Screen 只被删除一次
+    EXPECT_TRUE(widget_stats_.live.empty());
 }
