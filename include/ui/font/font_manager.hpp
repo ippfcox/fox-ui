@@ -29,6 +29,8 @@ namespace ui
         std::optional<Font> GetFont(const FontDescriptor &descriptor);
         // bool SetFallbacks(const std::string &family, const std::vector<std::string> &fallbacks);
 
+        void Shutdown() noexcept;
+
     private:
         std::unique_ptr<FontManagerImpl> impl_;
     };

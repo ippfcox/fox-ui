@@ -11,6 +11,7 @@ namespace ui
         std::shared_ptr<RuntimeState> runtime;
         std::unordered_map<std::string, FontFamily> families;
         std::unordered_map<FontDescriptor, std::weak_ptr<FontData>, FontDescriptorHash> cache;
+        bool shutdown{false};
     };
 
     FontManager::FontManager(std::shared_ptr<FontBackend> backend,
@@ -39,7 +40,7 @@ namespace ui
 
     bool FontManager::RegisterFamily(const FontFamily &family)
     {
-        if (!impl_)
+        if (!impl_ || impl_->shutdown)
             return false;
 
         if (family.name.empty() || family.faces.empty())
@@ -55,7 +56,7 @@ namespace ui
 
     bool FontManager::UnregisterFamily(const std::string &name)
     {
-        if (!impl_)
+        if (!impl_ || impl_->shutdown)
             return false;
 
         if (impl_->families.erase(name) == 0)
@@ -78,7 +79,7 @@ namespace ui
 
     std::optional<Font> FontManager::GetFont(const FontDescriptor &descriptor)
     {
-        if (!impl_ || !impl_->backend || !impl_->runtime)
+        if (!impl_ || !impl_->backend || !impl_->runtime || impl_->shutdown)
             return std::nullopt;
         impl_->runtime->CheckCanCreate();
 
@@ -120,5 +121,15 @@ namespace ui
         impl_->cache.emplace(descriptor, data);
 
         return Font(std::move(data));
+    }
+
+    void FontManager::Shutdown() noexcept
+    {
+        if (!impl_ || impl_->shutdown)
+            return;
+
+        impl_->shutdown = true;
+        impl_->cache.clear();
+        impl_->families.clear();
     }
 }
