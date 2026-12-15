@@ -27,6 +27,7 @@ namespace ui
         bool Load(const std::string &name);
 
         bool Remove(const std::string &name);
+        void Clear() noexcept;
 
         Screen *Active() noexcept;
         const Screen *Active() const noexcept;

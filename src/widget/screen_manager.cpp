@@ -1,4 +1,5 @@
 #include "ui/widget/screen_manager.hpp"
+#include "../core/runtime_state.hpp"
 
 namespace ui
 {
@@ -12,8 +13,7 @@ namespace ui
 
     ScreenManager::~ScreenManager()
     {
-        active_ = nullptr;
-        screens_.clear();
+        Clear();
     }
 
     Screen &ScreenManager::Create(const std::string &name)
@@ -23,6 +23,8 @@ namespace ui
 
         if (screens_.contains(name))
             throw std::invalid_argument("Screen name already exists");
+
+        runtime_->CheckCanCreate();
 
         auto screen = std::make_unique<Screen>(backend_, runtime_);
         auto *result = screen.get();
@@ -78,6 +80,12 @@ namespace ui
         screens_.erase(name);
 
         return true;
+    }
+
+    void ScreenManager::Clear() noexcept
+    {
+        active_ = nullptr;
+        screens_.clear();
     }
 
     Screen *ScreenManager::Active() noexcept
