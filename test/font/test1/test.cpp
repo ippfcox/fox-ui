@@ -484,3 +484,80 @@ TEST_F(FontManagerTest, ExpiredCacheEntryCreatesFontAgain)
     EXPECT_EQ(backend_->live_count_, 1);
     EXPECT_EQ(runtime_->ResourceCount(), 1u);
 }
+
+// ===== FontManager::Shutdown() =====
+
+// 新增项12：Shutdown 清理数据 —— families/cache 被清空，但外部 Font 持有的资源不受影响
+TEST_F(FontManagerTest, ShutdownClearsData)
+{
+    ASSERT_TRUE(manager_->RegisterFamily(MakeFamily("Noto", "/fonts/a.ttf")));
+
+    auto font = manager_->GetFont(MakeDesc("Noto"));
+    ASSERT_TRUE(font.has_value());
+    ASSERT_EQ(runtime_->ResourceCount(), 1u);
+
+    manager_->Shutdown();
+
+    EXPECT_FALSE(manager_->HasFamily("Noto"));
+    EXPECT_FALSE(manager_->GetFont(MakeDesc("Noto")).has_value()); // 返回 nullopt
+    EXPECT_EQ(runtime_->ResourceCount(), 1u);                      // 外部 Font 仍持有资源
+
+    font.reset(); // 外部 Font 释放后计数才归零
+    EXPECT_EQ(runtime_->ResourceCount(), 0u);
+}
+
+// 新增项13：Shutdown 幂等 —— 连续调用两次不崩溃、不重复释放资源
+TEST_F(FontManagerTest, ShutdownIsIdempotent)
+{
+    ASSERT_TRUE(manager_->RegisterFamily(MakeFamily("Noto", "/fonts/a.ttf")));
+
+    auto font = manager_->GetFont(MakeDesc("Noto"));
+    ASSERT_TRUE(font.has_value());
+    ASSERT_EQ(runtime_->ResourceCount(), 1u);
+
+    manager_->Shutdown();
+    manager_->Shutdown(); // 第二次是 no-op（若重复释放令牌，ReleaseResource 会直接 terminate）
+
+    EXPECT_FALSE(manager_->HasFamily("Noto"));
+    EXPECT_EQ(runtime_->ResourceCount(), 1u); // 资源未被重复释放，仍由外部 Font 持有
+    EXPECT_EQ(backend_->live_count_, 1);
+
+    font.reset(); // 令牌恰好归还一次
+    EXPECT_EQ(runtime_->ResourceCount(), 0u);
+    EXPECT_EQ(backend_->live_count_, 0);
+}
+
+// 新增项14：Shutdown 后拒绝注册/注销
+TEST_F(FontManagerTest, ShutdownRejectsRegistration)
+{
+    ASSERT_TRUE(manager_->RegisterFamily(MakeFamily("Noto", "/fonts/a.ttf")));
+
+    manager_->Shutdown();
+
+    EXPECT_FALSE(manager_->RegisterFamily(MakeFamily("Other", "/fonts/b.ttf")));
+    EXPECT_FALSE(manager_->UnregisterFamily("Noto"));
+    EXPECT_FALSE(manager_->HasFamily("Noto"));
+    EXPECT_EQ(runtime_->ResourceCount(), 0u);
+}
+
+// 新增项15：外部 Font 生命周期 —— Shutdown 前创建，Shutdown 后仍有效，释放后计数归零
+TEST_F(FontManagerTest, ExternalFontOutlivesShutdown)
+{
+    ASSERT_TRUE(manager_->RegisterFamily(MakeFamily("Noto", "/fonts/a.ttf")));
+
+    auto font = manager_->GetFont(MakeDesc("Noto"));
+    ASSERT_TRUE(font.has_value());
+    ASSERT_EQ(runtime_->ResourceCount(), 1u);
+
+    manager_->Shutdown();
+
+    // Shutdown() 只清理 FontManager 自身数据，不触碰 RuntimeState 的状态
+    EXPECT_TRUE(font->Valid());
+    EXPECT_EQ(font->Size(), 24);
+    EXPECT_EQ(runtime_->ResourceCount(), 1u);
+    EXPECT_EQ(runtime_->Phase(), ui::RuntimePhase::Running);
+
+    font.reset(); // 释放外部 Font → FontData 析构（CheckCanDestroy 通过）→ 令牌归还
+    EXPECT_EQ(runtime_->ResourceCount(), 0u);
+    EXPECT_EQ(backend_->live_count_, 0);
+}
