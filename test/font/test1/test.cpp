@@ -63,6 +63,20 @@ namespace
         int create_count_{0};
     };
 
+    // Create 直接抛异常：验证令牌随局部 RuntimeResource 的 RAII 自动归还
+    class ThrowingFontBackend : public ui::FontBackend
+    {
+    public:
+        std::unique_ptr<ui::FontResource> Create(const std::string &path,
+            const ui::FontDescriptor &descriptor) override
+        {
+            ++create_count_;
+            throw std::runtime_error("mock font creation failed");
+        }
+
+        int create_count_{0};
+    };
+
     // 在另一个线程执行 fn：返回它抛出的异常（没抛出则返回 nullptr）
     template <typename Fn>
     std::exception_ptr RunOffUiThread(Fn &&fn)
@@ -395,4 +409,78 @@ TEST_F(FontManagerTest, InvalidDescriptorDoesNotAcquireToken)
 
     EXPECT_EQ(backend_->create_count_, 0);
     EXPECT_EQ(runtime_->ResourceCount(), 0u);
+}
+
+// 新增项9：Backend 的 Create 抛异常时，已申请的 RuntimeResource 必须随栈展开自动归还
+TEST_F(FontManagerTest, BackendExceptionLeavesNoRuntimeToken)
+{
+    auto throwing_backend = std::make_shared<ThrowingFontBackend>();
+    ui::FontManager throwing_manager(throwing_backend, runtime_);
+
+    ASSERT_TRUE(throwing_manager.RegisterFamily(MakeFamily("Noto", "/fonts/error.ttf")));
+
+    EXPECT_THROW(throwing_manager.GetFont(MakeDesc("Noto")), std::runtime_error);
+
+    EXPECT_EQ(throwing_backend->create_count_, 1);
+    EXPECT_EQ(runtime_->ResourceCount(), 0u); // 令牌没有泄漏
+    EXPECT_EQ(runtime_->Phase(), ui::RuntimePhase::Running);
+
+    // 换一个能用的后端，令牌计数不受影响
+    ASSERT_TRUE(manager_->RegisterFamily(MakeFamily("Noto", "/fonts/a.ttf")));
+    auto font = manager_->GetFont(MakeDesc("Noto"));
+    ASSERT_TRUE(font.has_value());
+    EXPECT_EQ(runtime_->ResourceCount(), 1u);
+    font.reset();
+    EXPECT_EQ(runtime_->ResourceCount(), 0u);
+}
+
+// 新增项10：Shutdown 后，即使缓存里已有 FontData，GetFont 也必须拒绝（防止有人把
+// CheckCanCreate 挪到缓存查询之后）
+TEST_F(FontManagerTest, CachedFontCannotBeRetrievedAfterShutdown)
+{
+    ASSERT_TRUE(manager_->RegisterFamily(MakeFamily("Noto", "/fonts/a.ttf")));
+
+    auto font = manager_->GetFont(MakeDesc("Noto"));
+    ASSERT_TRUE(font.has_value());
+    ASSERT_EQ(backend_->create_count_, 1);
+    ASSERT_EQ(runtime_->ResourceCount(), 1u);
+
+    runtime_->BeginShutdown();
+    ASSERT_EQ(runtime_->Phase(), ui::RuntimePhase::ShuttingDown);
+
+    // 缓存命中路径同样要先过 CheckCanCreate
+    EXPECT_THROW(manager_->GetFont(MakeDesc("Noto")), std::logic_error);
+
+    // 不创建新资源，已持有的 Font 仍然有效 → 令牌计数保持 1
+    EXPECT_EQ(backend_->create_count_, 1);
+    EXPECT_EQ(runtime_->ResourceCount(), 1u);
+
+    // 已有句柄在 ShuttingDown 中依然可以正常使用/销毁
+    EXPECT_TRUE(font->Valid());
+    font.reset();
+    EXPECT_EQ(runtime_->ResourceCount(), 0u);
+}
+
+// 新增项11：最后一个 Font 句柄释放后弱缓存失效，再次请求应重新创建（且重新申请令牌）
+TEST_F(FontManagerTest, ExpiredCacheEntryCreatesFontAgain)
+{
+    ASSERT_TRUE(manager_->RegisterFamily(MakeFamily("Noto", "/fonts/a.ttf")));
+
+    {
+        auto font = manager_->GetFont(MakeDesc("Noto"));
+        ASSERT_TRUE(font.has_value());
+        EXPECT_EQ(backend_->create_count_, 1);
+        EXPECT_EQ(runtime_->ResourceCount(), 1u);
+    } // FontData 只剩 FontManager 缓存里的 weak_ptr → 已失效，令牌归还
+
+    EXPECT_EQ(backend_->live_count_, 0);
+    EXPECT_EQ(runtime_->ResourceCount(), 0u);
+
+    // 再次请求：弱缓存过期被清除，重新走 Create 路径
+    auto font = manager_->GetFont(MakeDesc("Noto"));
+
+    ASSERT_TRUE(font.has_value());
+    EXPECT_EQ(backend_->create_count_, 2); // 确实重新创建了，而不是复用缓存
+    EXPECT_EQ(backend_->live_count_, 1);
+    EXPECT_EQ(runtime_->ResourceCount(), 1u);
 }
