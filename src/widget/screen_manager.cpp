@@ -2,11 +2,12 @@
 
 namespace ui
 {
-    ScreenManager::ScreenManager(std::shared_ptr<WidgetBackend> backend)
-        : backend_(backend)
+    ScreenManager::ScreenManager(std::shared_ptr<WidgetBackend> backend,
+        std::shared_ptr<RuntimeState> runtime)
+        : backend_(std::move(backend)), runtime_(std::move(runtime))
     {
-        if (!backend_)
-            throw std::invalid_argument("ScreenManager requires a valid backend");
+        if (!backend_ || !runtime_)
+            throw std::invalid_argument("ScreenManager requires a valid backend and runtime");
     }
 
     ScreenManager::~ScreenManager()
@@ -23,7 +24,7 @@ namespace ui
         if (screens_.contains(name))
             throw std::invalid_argument("Screen name already exists");
 
-        auto screen = std::make_unique<Screen>(backend_);
+        auto screen = std::make_unique<Screen>(backend_, runtime_);
         auto *result = screen.get();
 
         screens_.emplace(name, std::move(screen));

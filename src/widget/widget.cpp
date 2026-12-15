@@ -16,21 +16,13 @@ namespace
         });
 
         if (!success)
-        {
-            auto backend = state->Backend();
-            auto object = state->Object();
-
-            state->Invalidate();
-            backend->Delete(object);
-
             throw std::runtime_error("Failed to register widget delete callback");
-        }
     }
 }
 
 namespace ui
 {
-    Widget::Widget(std::shared_ptr<WidgetBackend> backend)
+    Widget::Widget(std::shared_ptr<WidgetBackend> backend, std::shared_ptr<RuntimeState> runtime)
     {
         if (!backend)
             throw std::invalid_argument("Widget backend is null");
@@ -41,12 +33,17 @@ namespace ui
 
         try
         {
-            state_ = std::make_shared<WidgetState>(backend, object);
+            state_ = std::make_shared<WidgetState>(backend, object, std::move(runtime));
+
             RegisterDeleteCallback(state_);
         }
         catch (...)
         {
             backend->Delete(object);
+
+            if (state_)
+                state_->Invalidate();
+
             throw;
         }
     }
@@ -65,18 +62,25 @@ namespace ui
         if (!backend)
             throw std::runtime_error("WIdget backend is unavailable");
 
+        auto runtime = parent.state_->Runtime();
+
         NativeWidget object = backend->Create(type, parent.state_->Object());
         if (!object)
             throw std::runtime_error("Failed to create native widget");
 
         try
         {
-            state_ = std::make_shared<WidgetState>(backend, object);
+            state_ = std::make_shared<WidgetState>(backend, object, std::move(runtime));
+
             RegisterDeleteCallback(state_);
         }
         catch (...)
         {
             backend->Delete(object);
+
+            if (state_)
+                state_->Invalidate();
+
             throw;
         }
     }
@@ -89,8 +93,9 @@ namespace ui
         auto backend = state_->Backend();
         NativeWidget object = state_->Object();
 
-        state_->Invalidate();
         backend->Delete(object);
+
+        state_->Invalidate();
     }
 
     bool Widget::Valid() const noexcept

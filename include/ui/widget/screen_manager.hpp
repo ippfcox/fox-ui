@@ -10,7 +10,8 @@ namespace ui
     class ScreenManager
     {
     public:
-        explicit ScreenManager(std::shared_ptr<WidgetBackend> backend);
+        ScreenManager(std::shared_ptr<WidgetBackend> backend,
+            std::shared_ptr<RuntimeState> runtime);
         ~ScreenManager();
 
         ScreenManager(const ScreenManager &) = delete;
@@ -32,6 +33,8 @@ namespace ui
 
     private:
         std::shared_ptr<WidgetBackend> backend_;
+        std::shared_ptr<RuntimeState> runtime_;
+
         std::unordered_map<std::string, std::unique_ptr<Screen>> screens_;
         Screen *active_{nullptr};
     };

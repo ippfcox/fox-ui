@@ -4,10 +4,13 @@
 
 namespace ui
 {
+    class RuntimeState;
+
     class Screen : public Widget
     {
     public:
-        explicit Screen(std::shared_ptr<WidgetBackend> backend);
+        Screen(std::shared_ptr<WidgetBackend> backend,
+            std::shared_ptr<RuntimeState> runtime);
         ~Screen() = default;
 
         Screen(const Screen &) = delete;
