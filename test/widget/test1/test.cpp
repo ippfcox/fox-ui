@@ -246,8 +246,9 @@ namespace
     class TestWidget : public ui::Widget
     {
     public:
-        explicit TestWidget(std::shared_ptr<ui::WidgetBackend> backend)
-            : Widget(std::move(backend))
+        TestWidget(std::shared_ptr<ui::WidgetBackend> backend,
+            std::shared_ptr<ui::RuntimeState> runtime)
+            : Widget(std::move(backend), std::move(runtime))
         {
         }
 
@@ -311,15 +312,17 @@ protected:
     void SetUp() override
     {
         backend_ = std::make_shared<MockWidgetBackend>();
+        runtime_ = std::make_shared<ui::RuntimeState>(); // Widget 需要 RuntimeState
     }
 
+    std::shared_ptr<ui::RuntimeState> runtime_;
     std::shared_ptr<MockWidgetBackend> backend_;
 };
 
 // 测试项1：创建根 Widget，CreateRoot 恰好调用一次
 TEST_F(WidgetTest, CreateRootWidgetCallsCreateRootOnce)
 {
-    TestWidget root(backend_);
+    TestWidget root(backend_, runtime_);
 
     EXPECT_TRUE(root.Valid());
     EXPECT_EQ(backend_->create_root_count_, 1);
@@ -330,7 +333,7 @@ TEST_F(WidgetTest, CreateRootWidgetCallsCreateRootOnce)
 // 测试项2：创建子 Widget，Create 收到的 parent 就是父对象的原生对象
 TEST_F(WidgetTest, ChildUsesParentAsNativeParent)
 {
-    TestWidget root(backend_);
+    TestWidget root(backend_, runtime_);
     auto root_obj = backend_->last_created_;
 
     TestWidget child(static_cast<ui::Widget &>(root));
@@ -346,7 +349,7 @@ TEST_F(WidgetTest, ChildUsesParentAsNativeParent)
 // 测试项3：创建无效父对象的子 Widget，构造抛 invalid_argument
 TEST_F(WidgetTest, ChildOfInvalidParentThrows)
 {
-    auto root = std::make_unique<TestWidget>(backend_);
+    auto root = std::make_unique<TestWidget>(backend_, runtime_);
     auto child = std::make_unique<TestWidget>(static_cast<ui::Widget &>(*root));
 
     root.reset(); // 销毁父对象 → 级联 delete 回调把子 Widget 置无效
@@ -359,7 +362,7 @@ TEST_F(WidgetTest, ChildOfInvalidParentThrows)
 // 测试项4：销毁子 Widget，只删除子对象，父对象不受影响
 TEST_F(WidgetTest, DestroyChildDeletesOnlyChild)
 {
-    TestWidget root(backend_);
+    TestWidget root(backend_, runtime_);
     auto root_obj = backend_->last_created_;
 
     ui::NativeWidget child_obj = nullptr;
@@ -379,7 +382,7 @@ TEST_F(WidgetTest, DestroyChildDeletesOnlyChild)
 // 测试项5：销毁父 Widget，只调用一次 Delete；子级联失效由 delete 回调完成
 TEST_F(WidgetTest, DestroyParentDeletesSubtreeWithSingleDelete)
 {
-    auto root = std::make_unique<TestWidget>(backend_);
+    auto root = std::make_unique<TestWidget>(backend_, runtime_);
     auto root_obj = backend_->last_created_;
     auto child = std::make_unique<TestWidget>(static_cast<ui::Widget &>(*root));
     auto child_obj = backend_->last_created_;
@@ -401,7 +404,7 @@ TEST_F(WidgetTest, DestroyParentDeletesSubtreeWithSingleDelete)
 // 测试项6：父对象销毁后，子 Widget（C++ 对象仍在）Valid() 为 false
 TEST_F(WidgetTest, ChildInvalidAfterParentDestroyed)
 {
-    auto root = std::make_unique<TestWidget>(backend_);
+    auto root = std::make_unique<TestWidget>(backend_, runtime_);
     auto child = std::make_unique<TestWidget>(static_cast<ui::Widget &>(*root));
     auto grandchild = std::make_unique<TestWidget>(static_cast<ui::Widget &>(*child));
 
@@ -414,7 +417,7 @@ TEST_F(WidgetTest, ChildInvalidAfterParentDestroyed)
 // 测试项7：父对象销毁后再销毁子 Widget，不会重复删除原生对象
 TEST_F(WidgetTest, DestroyChildAfterParentDoesNotDoubleDelete)
 {
-    auto root = std::make_unique<TestWidget>(backend_);
+    auto root = std::make_unique<TestWidget>(backend_, runtime_);
     auto child = std::make_unique<TestWidget>(static_cast<ui::Widget &>(*root));
     auto grandchild = std::make_unique<TestWidget>(static_cast<ui::Widget &>(*child));
 
@@ -430,7 +433,7 @@ TEST_F(WidgetTest, DestroyChildAfterParentDoesNotDoubleDelete)
 // 测试项8：销毁 Widget 时，先删除原生对象，再释放 KeepAlive 的附属资源
 TEST_F(WidgetTest, DestroyDeletesNativeBeforeReleasingResources)
 {
-    TestWidget root(backend_);
+    TestWidget root(backend_, runtime_);
 
     {
         TestWidget child(static_cast<ui::Widget &>(root));
@@ -449,13 +452,13 @@ TEST_F(WidgetTest, DestroyDeletesNativeBeforeReleasingResources)
 TEST_F(WidgetTest, BackendCreateFailureLeavesNothingUnmanaged)
 {
     backend_->fail_root_ = true;
-    EXPECT_THROW(TestWidget bad_root(backend_), std::runtime_error);
+    EXPECT_THROW(TestWidget bad_root(backend_, runtime_), std::runtime_error);
     EXPECT_EQ(backend_->create_root_count_, 1);
     EXPECT_EQ(backend_->delete_count_, 0);
     EXPECT_TRUE(backend_->live_.empty());
 
     backend_->fail_root_ = false;
-    TestWidget root(backend_);
+    TestWidget root(backend_, runtime_);
     backend_->fail_create_ = true;
     EXPECT_THROW(TestWidget bad_child(static_cast<ui::Widget &>(root)), std::runtime_error);
     EXPECT_EQ(backend_->delete_count_, 0);
@@ -482,8 +485,10 @@ protected:
     void SetUp() override
     {
         backend_ = std::make_shared<CountingLvglBackend>();
+        runtime_ = std::make_shared<ui::RuntimeState>(); // Widget 需要 RuntimeState
     }
 
+    std::shared_ptr<ui::RuntimeState> runtime_;
     std::shared_ptr<CountingLvglBackend> backend_;
 };
 
@@ -492,7 +497,7 @@ protected:
 // 该顺序由“析构不再触发第二次删除”即新增项5钉死）
 TEST_F(LvglWidgetTest, ActiveDestructDeletesNativeObjectExactlyOnce)
 {
-    auto root = std::make_unique<TestWidget>(backend_);
+    auto root = std::make_unique<TestWidget>(backend_, runtime_);
     auto child = std::make_unique<TestWidget>(static_cast<ui::Widget &>(*root));
 
     auto root_obj = Native(*root);
@@ -509,7 +514,7 @@ TEST_F(LvglWidgetTest, ActiveDestructDeletesNativeObjectExactlyOnce)
 // 新增项2：外部调用 lv_obj_delete() → Widget.Valid() 变为 false
 TEST_F(LvglWidgetTest, ExternalLvObjDeleteInvalidatesWidget)
 {
-    auto root = std::make_unique<TestWidget>(backend_);
+    auto root = std::make_unique<TestWidget>(backend_, runtime_);
     auto child = std::make_unique<TestWidget>(static_cast<ui::Widget &>(*root));
     ASSERT_TRUE(child->Valid());
 
@@ -524,7 +529,7 @@ TEST_F(LvglWidgetTest, ExternalLvObjDeleteInvalidatesWidget)
 // 新增项3：删除父 Widget → 子 Widget 的 Valid() 变为 false（经 LVGL 级联事件）
 TEST_F(LvglWidgetTest, ParentDestructionInvalidatesChildViaLvgl)
 {
-    auto root = std::make_unique<TestWidget>(backend_);
+    auto root = std::make_unique<TestWidget>(backend_, runtime_);
     auto child = std::make_unique<TestWidget>(static_cast<ui::Widget &>(*root));
     auto grandchild = std::make_unique<TestWidget>(static_cast<ui::Widget &>(*child));
 
@@ -538,7 +543,7 @@ TEST_F(LvglWidgetTest, ParentDestructionInvalidatesChildViaLvgl)
 // 新增项4：父删除后访问子 Widget → 不访问 LVGL 对象（拿不到原生指针）
 TEST_F(LvglWidgetTest, InvalidChildDoesNotExposeNativeObject)
 {
-    auto root = std::make_unique<TestWidget>(backend_);
+    auto root = std::make_unique<TestWidget>(backend_, runtime_);
     auto child = std::make_unique<TestWidget>(static_cast<ui::Widget &>(*root));
 
     auto child_obj = Native(*child);
@@ -553,7 +558,7 @@ TEST_F(LvglWidgetTest, InvalidChildDoesNotExposeNativeObject)
 // 新增项5：外部删除后析构 Widget → 不会对原生对象重复删除
 TEST_F(LvglWidgetTest, DestructAfterExternalDeleteDoesNotDoubleDelete)
 {
-    auto root = std::make_unique<TestWidget>(backend_);
+    auto root = std::make_unique<TestWidget>(backend_, runtime_);
     auto child = std::make_unique<TestWidget>(static_cast<ui::Widget &>(*root));
 
     auto child_obj = Native(*child);
@@ -590,7 +595,7 @@ TEST_F(WidgetTest, FontHeldByWidgetIsNotReleasedEarly)
     ASSERT_EQ(font_backend->live_count_, 1);
     ASSERT_EQ(runtime->ResourceCount(), 1u); // FontData 自带一份 RuntimeResource
 
-    TestWidget root(backend_);
+    TestWidget root(backend_, runtime_);
     {
         TestWidget child(static_cast<ui::Widget &>(root));
         // 模拟 Label 持有 Font：以 Tracker 持一份 Font 拷贝并挂到 Widget 上
@@ -623,9 +628,11 @@ protected:
     void SetUp() override
     {
         backend_ = std::make_shared<MockWidgetBackend>();
-        manager_ = std::make_unique<ui::ScreenManager>(backend_);
+        runtime_ = std::make_shared<ui::RuntimeState>(); // ScreenManager 需要 RuntimeState
+        manager_ = std::make_unique<ui::ScreenManager>(backend_, runtime_);
     }
 
+    std::shared_ptr<ui::RuntimeState> runtime_;
     std::shared_ptr<MockWidgetBackend> backend_;
     std::unique_ptr<ui::ScreenManager> manager_;
 };
@@ -772,7 +779,7 @@ TEST_F(ScreenManagerTest, ManagerDestructionDeletesAllScreens)
     // 已由 LVGL 删除的 Screen 不应在析构时再删一次
     auto backend2 = std::make_shared<MockWidgetBackend>();
     {
-        ui::ScreenManager m2(backend2);
+        ui::ScreenManager m2(backend2, runtime_);
         ui::Screen &d = m2.Create("D");
         backend2->Delete(Native(d)); // 外部删除
         EXPECT_EQ(backend2->delete_count_, 1);
@@ -790,9 +797,11 @@ protected:
     void SetUp() override
     {
         backend_ = std::make_shared<MockWidgetBackend>();
-        manager_ = std::make_unique<ui::ScreenManager>(backend_);
+        runtime_ = std::make_shared<ui::RuntimeState>(); // ScreenManager 需要 RuntimeState
+        manager_ = std::make_unique<ui::ScreenManager>(backend_, runtime_);
     }
 
+    std::shared_ptr<ui::RuntimeState> runtime_;
     std::shared_ptr<MockWidgetBackend> backend_;
     std::unique_ptr<ui::ScreenManager> manager_;
 };

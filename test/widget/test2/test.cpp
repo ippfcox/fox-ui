@@ -244,7 +244,7 @@ protected:
         ASSERT_TRUE(std::filesystem::exists(MaterialFontPath())) << MaterialFontPath();
         ASSERT_TRUE(font_manager_->RegisterFamily(MakeFamily("Material", MaterialFontPath())));
 
-        screen_ = std::make_unique<ui::Screen>(backend_);
+        screen_ = std::make_unique<ui::Screen>(backend_, runtime_); // Screen 也占用一份令牌
     }
 
     void TearDown() override
@@ -392,7 +392,7 @@ TEST_F(LabelTest, SetValidFontAppliesToLvglObject)
     // Label 与外部句柄共同持有 → 字体资源不会被提前释放
     EXPECT_EQ(font_live_count_, 1);
     EXPECT_EQ(font_backend_->create_count_, 1);
-    EXPECT_EQ(runtime_->ResourceCount(), 1u); // FontData 持有一份 RuntimeResource
+    EXPECT_EQ(runtime_->ResourceCount(), 3u); // Screen + Label + FontData 各一份令牌
 }
 
 // 测试项5：设置无效 Font —— 抛出异常，字体与资源都不受影响
@@ -468,11 +468,11 @@ TEST_F(LabelTest, ChangeFontAppliesNewAndReleasesOld)
     // 旧字体仍被测试的外部句柄持有，此刻不应释放
     EXPECT_EQ(font_backend_->create_count_, 2);
     EXPECT_EQ(font_live_count_, 2);
-    EXPECT_EQ(runtime_->ResourceCount(), 2u); // 每份 FontData 一份令牌
+    EXPECT_EQ(runtime_->ResourceCount(), 4u); // Screen + Label + 新旧两份 FontData
 
     old_font.reset(); // 外部句柄释放 → WidgetState 上的旧令牌已被替换，旧字体随之释放
     EXPECT_EQ(font_live_count_, 1);
-    EXPECT_EQ(runtime_->ResourceCount(), 1u);
+    EXPECT_EQ(runtime_->ResourceCount(), 3u);
     EXPECT_EQ(StyleFont(label), new_native); // 当前字体不受影响
 }
 
@@ -623,15 +623,19 @@ TEST_F(LabelTest, LabelFontBlocksRuntimeUntilLabelReleased)
     ASSERT_TRUE(font.has_value());
 
     label->SetFont(*font);
-    font.reset(); // 只剩 Label 一侧（WidgetState 令牌 + Label::font_）持有
-    ASSERT_EQ(runtime_->ResourceCount(), 1u);
+    font.reset(); // 外部句柄释放
+    ASSERT_EQ(runtime_->ResourceCount(), 3u); // Screen + Label + FontData 各一份令牌
 
     runtime_->BeginShutdown();
     EXPECT_FALSE(runtime_->TryStop()); // 字体仍被 Label 使用，不能停止
 
-    label.reset(); // Label 析构 → 字体引用释放 → 令牌归还（ShuttingDown 中允许销毁）
+    label.reset(); // Label 析构 → 字体引用释放 → FontData 令牌归还（ShuttingDown 中允许销毁）
 
     EXPECT_EQ(font_live_count_, 0);
+    EXPECT_EQ(runtime_->ResourceCount(), 1u); // Screen 仍持有一份令牌
+    EXPECT_FALSE(runtime_->TryStop());
+
+    screen_.reset(); // Screen 析构 → 最后一份令牌归还
     EXPECT_EQ(runtime_->ResourceCount(), 0u);
 
     EXPECT_TRUE(runtime_->TryStop());
