@@ -28,6 +28,8 @@ namespace ui
         ScreenManager &Screens() noexcept;
         const ScreenManager &Screens() const noexcept;
 
+        bool Shutdown();
+
     private:
         std::shared_ptr<RuntimeState> runtime_state_;
 

@@ -17,7 +17,10 @@ namespace ui
         screen_manager_ = std::make_unique<ScreenManager>(widget_backend_, runtime_state_);
     }
 
-    UIContext::~UIContext() = default;
+    UIContext::~UIContext()
+    {
+        Shutdown();
+    }
 
     FontManager &UIContext::Fonts() noexcept
     {
@@ -37,5 +40,15 @@ namespace ui
     const ScreenManager &UIContext::Screens() const noexcept
     {
         return *screen_manager_;
+    }
+
+    bool UIContext::Shutdown()
+    {
+        runtime_state_->BeginShutdown();
+
+        screen_manager_->Clear();
+        font_manager_->Shutdown();
+
+        return runtime_state_->TryStop();
     }
 }
