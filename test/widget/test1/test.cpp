@@ -787,6 +787,61 @@ TEST_F(ScreenManagerTest, ManagerDestructionDeletesAllScreens)
     EXPECT_EQ(backend2->delete_count_, 1); // 析构没有重复删除
 }
 
+// 测试项11：Clear —— 销毁所有 Screen，token 全部归还
+TEST_F(ScreenManagerTest, ClearDeletesAllScreens)
+{
+    manager_->Create("A");
+    manager_->Create("B");
+    manager_->Create("C");
+
+    EXPECT_EQ(runtime_->ResourceCount(), 3u);
+
+    manager_->Clear();
+
+    EXPECT_EQ(backend_->delete_count_, 3);
+    EXPECT_TRUE(backend_->live_.empty());
+    EXPECT_EQ(runtime_->ResourceCount(), 0u);
+
+    EXPECT_EQ(manager_->Find("A"), nullptr);
+    EXPECT_EQ(manager_->Find("B"), nullptr);
+    EXPECT_EQ(manager_->Find("C"), nullptr);
+    EXPECT_EQ(manager_->Active(), nullptr);
+
+    // Clear 只是释放 Screen，Runtime 仍在 Running
+    EXPECT_EQ(runtime_->Phase(), ui::RuntimePhase::Running);
+}
+
+// 测试项12：Clear 可以重复调用（幂等）
+TEST_F(ScreenManagerTest, ClearCanBeCalledRepeatedly)
+{
+    manager_->Create("A");
+
+    manager_->Clear();
+    manager_->Clear();
+
+    EXPECT_EQ(backend_->delete_count_, 1);
+    EXPECT_EQ(runtime_->ResourceCount(), 0u);
+    EXPECT_EQ(runtime_->Phase(), ui::RuntimePhase::Running);
+}
+
+// 测试项13：Clear 后允许重新创建 —— Clear 不意味着 Runtime 进入 Shutdown
+TEST_F(ScreenManagerTest, CanCreateScreensAfterClear)
+{
+    manager_->Create("A");
+    manager_->Clear();
+
+    // Runtime 状态未被 Clear 触碰：仍可创建，TryStop 也不会因 Clear 而放行
+    EXPECT_EQ(runtime_->Phase(), ui::RuntimePhase::Running);
+    EXPECT_FALSE(runtime_->TryStop()); // 未 BeginShutdown，不允许停止
+
+    auto &screen = manager_->Create("B");
+
+    EXPECT_TRUE(screen.Valid());
+    EXPECT_EQ(manager_->Find("A"), nullptr);
+    EXPECT_EQ(manager_->Find("B"), &screen);
+    EXPECT_EQ(runtime_->ResourceCount(), 1u);
+}
+
 // =====================================================================
 // 第四组：Container 层级
 // =====================================================================

@@ -331,12 +331,13 @@ TEST_F(WidgetRuntimeTest, ShutdownBlocksWidgetCreationWithoutLeakingNativeObject
     EXPECT_TRUE(backend_->live_.empty());
     EXPECT_EQ(runtime_->ResourceCount(), 0u);
 
-    // ScreenManager::Create 同样失败，且不留下半截 Screen
+    // ScreenManager::Create 同样失败：CheckCanCreate 在创建原生对象之前 fail-fast，
+    // 既不留下半截 Screen，也没有需要清理的原生对象
     ui::ScreenManager manager(backend_, runtime_);
     EXPECT_THROW(manager.Create("main"), std::logic_error);
     EXPECT_EQ(manager.Find("main"), nullptr);
-    EXPECT_EQ(backend_->create_root_count_, 2);
-    EXPECT_EQ(backend_->delete_count_, 2); // 第二个原生对象同样被删除
+    EXPECT_EQ(backend_->create_root_count_, 1); // 没有再调用 CreateRoot
+    EXPECT_EQ(backend_->delete_count_, 1);      // 没有新的原生对象需要删除
     EXPECT_EQ(runtime_->ResourceCount(), 0u);
 }
 
