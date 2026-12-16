@@ -23,6 +23,18 @@
 
 namespace
 {
+    struct Position
+    {
+        int32_t x;
+        int32_t y;
+    };
+
+    struct Size
+    {
+        int32_t width;
+        int32_t height;
+    };
+
     // 用递增整数当作假的 NativeWidget（void*），从不解引用，只做身份比较。
     // 模拟新后端语义：Delete 递归删除整棵子树，并对子树中每个已注册回调的对象
     // 触发 delete 回调（对应 LVGL 的 LV_EVENT_DELETE 级联）。
@@ -88,6 +100,30 @@ namespace
             fonts_[object] = font;
         }
 
+        void SetPosition(ui::NativeWidget object, int32_t x, int32_t y) override
+        {
+            ++set_position_count_;
+            positions_[object] = Position{x, y};
+        }
+
+        void SetSize(ui::NativeWidget object, int32_t width, int32_t height) override
+        {
+            ++set_size_count_;
+            sizes_[object] = Size{width, height};
+        }
+
+        void SetVisible(ui::NativeWidget object, bool visible) override
+        {
+            ++set_visible_count_;
+            visibility_[object] = visible;
+        }
+
+        void SetOpacity(ui::NativeWidget object, uint8_t opacity) override
+        {
+            ++set_opacity_count_;
+            opacity_[object] = opacity;
+        }
+
         bool IsLive(ui::NativeWidget object) const
         {
             return live_.count(object) > 0;
@@ -100,12 +136,20 @@ namespace
         int load_count_{0};
         int set_text_count_{0};
         int set_font_count_{0};
+        int set_position_count_{0};
+        int set_size_count_{0};
+        int set_visible_count_{0};
+        int set_opacity_count_{0};
 
         bool fail_root_{false};
         bool fail_create_{false};
 
         std::map<ui::NativeWidget, std::string> texts_;
         std::map<ui::NativeWidget, ui::NativeFont> fonts_;
+        std::map<ui::NativeWidget, Position> positions_;
+        std::map<ui::NativeWidget, Size> sizes_;
+        std::map<ui::NativeWidget, bool> visibility_;
+        std::map<ui::NativeWidget, uint8_t> opacity_;
 
         ui::NativeWidget last_created_{nullptr};
         std::vector<ui::NativeWidget> parents_;
@@ -230,6 +274,30 @@ namespace
             inner_.SetFont(object, font);
         }
 
+        void SetPosition(ui::NativeWidget object, int32_t x, int32_t y) override
+        {
+            ++set_position_count_;
+            inner_.SetPosition(object, x, y);
+        }
+
+        void SetSize(ui::NativeWidget object, int32_t width, int32_t height) override
+        {
+            ++set_size_count_;
+            inner_.SetSize(object, width, height);
+        }
+
+        void SetVisible(ui::NativeWidget object, bool visible) override
+        {
+            ++set_visible_count_;
+            inner_.SetVisible(object, visible);
+        }
+
+        void SetOpacity(ui::NativeWidget object, uint8_t opacity) override
+        {
+            ++set_opacity_count_;
+            inner_.SetOpacity(object, opacity);
+        }
+
         int create_root_count_{0};
         int create_count_{0};
         int delete_count_{0};
@@ -237,6 +305,10 @@ namespace
         int load_count_{0};
         int set_text_count_{0};
         int set_font_count_{0};
+        int set_position_count_{0};
+        int set_size_count_{0};
+        int set_visible_count_{0};
+        int set_opacity_count_{0};
 
     private:
         ui::LvglWidgetBackend inner_;
@@ -572,6 +644,166 @@ TEST_F(LvglWidgetTest, DestructAfterExternalDeleteDoesNotDoubleDelete)
 
     root.reset();
     EXPECT_EQ(backend_->delete_count_, 1); // 只有根自己这一次
+}
+
+// LVGL 项6：SetPosition → lv_obj_get_x / lv_obj_get_y 返回预期值
+TEST_F(LvglWidgetTest, SetPositionReachesLvglObject)
+{
+    auto root = std::make_unique<TestWidget>(backend_, runtime_);
+    auto *obj = static_cast<lv_obj_t *>(Native(*root));
+    ASSERT_NE(obj, nullptr);
+
+    root->SetPosition(30, 40);
+
+    EXPECT_EQ(backend_->set_position_count_, 1);
+    lv_obj_update_layout(obj); // set_pos 只写样式，coords 需布局刷新后才更新
+    EXPECT_EQ(lv_obj_get_x(obj), 30);
+    EXPECT_EQ(lv_obj_get_y(obj), 40);
+
+    root->SetPosition(0, 0);
+    lv_obj_update_layout(obj);
+    EXPECT_EQ(lv_obj_get_x(obj), 0);
+    EXPECT_EQ(lv_obj_get_y(obj), 0);
+}
+
+// LVGL 项7：SetSize → lv_obj_get_width / lv_obj_get_height 返回预期值
+// 注意：根对象（CreateRoot，parent == nullptr）在 lv_obj_refr_size 中直接跳过，
+// 尺寸保持屏幕大小；只有挂到父对象下的子对象才会应用 set_size 的值。
+TEST_F(LvglWidgetTest, SetSizeReachesLvglObject)
+{
+    auto root = std::make_unique<TestWidget>(backend_, runtime_);
+    auto *root_obj = static_cast<lv_obj_t *>(Native(*root));
+    ASSERT_NE(root_obj, nullptr);
+
+    auto child = std::make_unique<TestWidget>(static_cast<ui::Widget &>(*root));
+    auto *child_obj = static_cast<lv_obj_t *>(Native(*child));
+    ASSERT_NE(child_obj, nullptr);
+
+    child->SetSize(120, 80);
+
+    EXPECT_EQ(backend_->set_size_count_, 1);
+    lv_obj_update_layout(child_obj); // set_size 只写样式，coords 需布局刷新后才更新
+    EXPECT_EQ(lv_obj_get_width(child_obj), 120);
+    EXPECT_EQ(lv_obj_get_height(child_obj), 80);
+
+    // 根对象尺寸不受 set_size 影响（仍为屏幕大小）
+    root->SetSize(200, 200);
+    lv_obj_update_layout(root_obj);
+    EXPECT_EQ(lv_obj_get_width(root_obj), 480);
+    EXPECT_EQ(lv_obj_get_height(root_obj), 320);
+}
+
+// LVGL 项8：SetVisible(false) → LV_OBJ_FLAG_HIDDEN 置位；恢复后标志消失
+TEST_F(LvglWidgetTest, SetVisibleTogglesLvglHiddenFlag)
+{
+    auto root = std::make_unique<TestWidget>(backend_, runtime_);
+    auto *obj = static_cast<lv_obj_t *>(Native(*root));
+    ASSERT_NE(obj, nullptr);
+
+    ASSERT_FALSE(lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN));
+
+    root->SetVisible(false);
+    EXPECT_TRUE(lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN));
+
+    root->SetVisible(true);
+    EXPECT_FALSE(lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN));
+
+    EXPECT_EQ(backend_->set_visible_count_, 2);
+}
+
+// LVGL 项9：SetOpacity → lv_obj_get_style_opa 返回预期值
+TEST_F(LvglWidgetTest, SetOpacityReachesLvglStyle)
+{
+    auto root = std::make_unique<TestWidget>(backend_, runtime_);
+    auto *obj = static_cast<lv_obj_t *>(Native(*root));
+    ASSERT_NE(obj, nullptr);
+
+    root->SetOpacity(LV_OPA_TRANSP);
+    EXPECT_EQ(lv_obj_get_style_opa(obj, LV_PART_MAIN), LV_OPA_TRANSP);
+
+    root->SetOpacity(LV_OPA_COVER);
+    EXPECT_EQ(lv_obj_get_style_opa(obj, LV_PART_MAIN), LV_OPA_COVER);
+
+    EXPECT_EQ(backend_->set_opacity_count_, 2);
+}
+
+// 测试项9：SetPosition —— 参数透传到 Backend 并记录
+TEST_F(WidgetTest, SetPositionPassesValuesToBackend)
+{
+    TestWidget root(backend_, runtime_);
+    auto root_obj = backend_->last_created_;
+
+    root.SetPosition(10, 20);
+
+    EXPECT_EQ(backend_->set_position_count_, 1);
+    ASSERT_EQ(backend_->positions_.count(root_obj), 1u);
+    EXPECT_EQ(backend_->positions_[root_obj].x, 10);
+    EXPECT_EQ(backend_->positions_[root_obj].y, 20);
+
+    root.SetPosition(-5, 0); // 覆盖写
+    EXPECT_EQ(backend_->set_position_count_, 2);
+    EXPECT_EQ(backend_->positions_[root_obj].x, -5);
+    EXPECT_EQ(backend_->positions_[root_obj].y, 0);
+}
+
+// 测试项10：SetSize —— 参数透传到 Backend 并记录
+TEST_F(WidgetTest, SetSizePassesValuesToBackend)
+{
+    TestWidget root(backend_, runtime_);
+    auto root_obj = backend_->last_created_;
+
+    root.SetSize(100, 50);
+
+    EXPECT_EQ(backend_->set_size_count_, 1);
+    ASSERT_EQ(backend_->sizes_.count(root_obj), 1u);
+    EXPECT_EQ(backend_->sizes_[root_obj].width, 100);
+    EXPECT_EQ(backend_->sizes_[root_obj].height, 50);
+}
+
+// 测试项11：SetVisible —— 参数透传到 Backend 并记录
+TEST_F(WidgetTest, SetVisiblePassesValueToBackend)
+{
+    TestWidget root(backend_, runtime_);
+    auto root_obj = backend_->last_created_;
+
+    root.SetVisible(false);
+    root.SetVisible(true);
+
+    EXPECT_EQ(backend_->set_visible_count_, 2);
+    EXPECT_EQ(backend_->visibility_[root_obj], true); // 最后一次为 true
+}
+
+// 测试项12：SetOpacity —— 参数透传到 Backend 并记录
+TEST_F(WidgetTest, SetOpacityPassesValueToBackend)
+{
+    TestWidget root(backend_, runtime_);
+    auto root_obj = backend_->last_created_;
+
+    root.SetOpacity(128);
+
+    EXPECT_EQ(backend_->set_opacity_count_, 1);
+    EXPECT_EQ(backend_->opacity_[root_obj], 128);
+}
+
+// 测试项13：Widget 已失效（原生对象被外部删除）后调用四个接口 —— 均抛异常
+TEST_F(WidgetTest, SetPropertiesOnInvalidWidgetThrows)
+{
+    TestWidget root(backend_, runtime_);
+    auto root_obj = backend_->last_created_;
+
+    backend_->Delete(root_obj); // 外部删除 → delete 回调把 wrapper 置为失效
+    ASSERT_FALSE(root.Valid());
+
+    EXPECT_THROW(root.SetPosition(1, 2), std::runtime_error);
+    EXPECT_THROW(root.SetSize(3, 4), std::runtime_error);
+    EXPECT_THROW(root.SetVisible(false), std::runtime_error);
+    EXPECT_THROW(root.SetOpacity(200), std::runtime_error);
+
+    // 没有任何参数到达 Backend
+    EXPECT_EQ(backend_->set_position_count_, 0);
+    EXPECT_EQ(backend_->set_size_count_, 0);
+    EXPECT_EQ(backend_->set_visible_count_, 0);
+    EXPECT_EQ(backend_->set_opacity_count_, 0);
 }
 
 // 新增项6：Widget 持有 Font（KeepAlive 模拟 Label 持 Font），删除 Widget

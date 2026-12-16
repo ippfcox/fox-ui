@@ -87,6 +87,30 @@ namespace
             inner_.SetFont(object, font);
         }
 
+        void SetPosition(ui::NativeWidget object, int32_t x, int32_t y) override
+        {
+            ++set_position_count_;
+            inner_.SetPosition(object, x, y);
+        }
+
+        void SetSize(ui::NativeWidget object, int32_t width, int32_t height) override
+        {
+            ++set_size_count_;
+            inner_.SetSize(object, width, height);
+        }
+
+        void SetVisible(ui::NativeWidget object, bool visible) override
+        {
+            ++set_visible_count_;
+            inner_.SetVisible(object, visible);
+        }
+
+        void SetOpacity(ui::NativeWidget object, uint8_t opacity) override
+        {
+            ++set_opacity_count_;
+            inner_.SetOpacity(object, opacity);
+        }
+
         // 日志中某个标记首次出现的位置（不存在返回 -1），用于断言释放顺序
         int IndexOf(const std::string &tag) const
         {
@@ -101,6 +125,10 @@ namespace
         int load_count_{0};
         int set_text_count_{0};
         int set_font_count_{0};
+        int set_position_count_{0};
+        int set_size_count_{0};
+        int set_visible_count_{0};
+        int set_opacity_count_{0};
 
         std::vector<ui::WidgetType> types_;
         std::vector<ui::NativeWidget> parents_;

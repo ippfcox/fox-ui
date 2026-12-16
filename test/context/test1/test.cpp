@@ -109,6 +109,11 @@ namespace
             fonts_[object] = font;
         }
 
+        void SetPosition(ui::NativeWidget, int32_t, int32_t) override {}
+        void SetSize(ui::NativeWidget, int32_t, int32_t) override {}
+        void SetVisible(ui::NativeWidget, bool) override {}
+        void SetOpacity(ui::NativeWidget, uint8_t) override {}
+
     private:
         ui::NativeWidget Alloc(ui::NativeWidget parent = nullptr)
         {

@@ -69,6 +69,10 @@ namespace
         void LoadScreen(ui::NativeWidget) override {}
         void SetText(ui::NativeWidget, const char *) override {}
         void SetFont(ui::NativeWidget, ui::NativeFont) override {}
+        void SetPosition(ui::NativeWidget, int32_t, int32_t) override {}
+        void SetSize(ui::NativeWidget, int32_t, int32_t) override {}
+        void SetVisible(ui::NativeWidget, bool) override {}
+        void SetOpacity(ui::NativeWidget, uint8_t) override {}
 
         bool IsLive(ui::NativeWidget object) const
         {
