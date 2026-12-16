@@ -89,4 +89,37 @@ namespace ui
 
         lv_obj_set_style_text_font(static_cast<lv_obj_t *>(object), static_cast<lv_font_t *>(font), LV_PART_MAIN);
     }
+
+    void LvglWidgetBackend::SetPosition(NativeWidget object, int32_t x, int32_t y)
+    {
+        if (!object)
+            return;
+
+        lv_obj_set_pos(static_cast<lv_obj_t *>(object), static_cast<lv_coord_t>(x), static_cast<lv_coord_t>(y));
+    }
+
+    void LvglWidgetBackend::SetSize(NativeWidget object, int32_t width, int32_t height)
+    {
+        if (!object)
+            return;
+
+        lv_obj_set_size(static_cast<lv_obj_t *>(object), static_cast<lv_coord_t>(width), static_cast<lv_coord_t>(height));
+    }
+
+    void LvglWidgetBackend::SetVisible(NativeWidget object, bool visible)
+    {
+        if (!object)
+            return;
+
+        lv_obj_set_hidden(static_cast<lv_obj_t *>(object), !visible);
+    }
+
+    void LvglWidgetBackend::SetOpacity(NativeWidget object, uint8_t opacity)
+    {
+        if (!object)
+            return;
+
+        lv_obj_set_style_opa(static_cast<lv_obj_t *>(object), static_cast<lv_opa_t>(opacity), LV_PART_MAIN);
+    }
+
 }

@@ -132,6 +132,38 @@ namespace ui
         state_->Backend()->SetFont(state_->Object(), font);
     }
 
+    void Widget::SetPosition(int32_t x, int32_t y)
+    {
+        if (!state_ || !state_->Valid())
+            throw std::runtime_error("Widget is invalid");
+
+        state_->Backend()->SetPosition(state_->Object(), x, y);
+    }
+
+    void Widget::SetSize(int32_t width, int32_t height)
+    {
+        if (!state_ || !state_->Valid())
+            throw std::runtime_error("Widget is invalid");
+
+        state_->Backend()->SetSize(state_->Object(), width, height);
+    }
+
+    void Widget::SetVisible(bool visible)
+    {
+        if (!state_ || !state_->Valid())
+            throw std::runtime_error("Widget is invalid");
+
+        state_->Backend()->SetVisible(state_->Object(), visible);
+    }
+
+    void Widget::SetOpacity(uint8_t opacity)
+    {
+        if (!state_ || !state_->Valid())
+            throw std::runtime_error("Widget is invalid");
+
+        state_->Backend()->SetOpacity(state_->Object(), opacity);
+    }
+
     // void Widget::KeepAlive(std::shared_ptr<void> resource)
     // {
     //     if (state_ && state_->Valid())

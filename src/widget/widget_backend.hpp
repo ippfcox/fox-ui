@@ -1,6 +1,7 @@
 #pragma once
 
 #include <functional>
+#include <cstdint>
 
 namespace ui
 {
@@ -26,5 +27,9 @@ namespace ui
 
         virtual void SetText(NativeWidget object, const char *text) = 0;
         virtual void SetFont(NativeWidget object, NativeFont font) = 0;
+        virtual void SetPosition(NativeWidget object, int32_t x, int32_t y) = 0;
+        virtual void SetSize(NativeWidget object, int32_t width, int32_t height) = 0;
+        virtual void SetVisible(NativeWidget object, bool visible) = 0;
+        virtual void SetOpacity(NativeWidget object, uint8_t opacity) = 0;
     };
 }

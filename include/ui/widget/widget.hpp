@@ -27,6 +27,10 @@ namespace ui
 
         void SetNativeText(const char *text);
         void SetNativeFont(void *font, std::shared_ptr<void> lifetime);
+        void SetPosition(int32_t x, int32_t y);
+        void SetSize(int32_t width, int32_t height);
+        void SetVisible(bool visible);
+        void SetOpacity(uint8_t opacity);
 
     protected:
         Widget(std::shared_ptr<WidgetBackend> backend,
