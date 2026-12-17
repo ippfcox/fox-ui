@@ -36,6 +36,8 @@ namespace ui
             state_ = std::make_shared<WidgetState>(backend, object, std::move(runtime));
 
             RegisterDeleteCallback(state_);
+
+            state_->SetOwner(this);
         }
         catch (...)
         {
@@ -73,6 +75,10 @@ namespace ui
             state_ = std::make_shared<WidgetState>(backend, object, std::move(runtime));
 
             RegisterDeleteCallback(state_);
+
+            state_->SetOwner(this);
+            state_->SetParent(parent.state_);
+            parent.state_->AddChild(state_);
         }
         catch (...)
         {
@@ -87,13 +93,18 @@ namespace ui
 
     Widget::~Widget()
     {
-        if (!state_ || !state_->Valid())
+        if (!state_)
             return;
 
-        auto backend = state_->Backend();
-        NativeWidget object = state_->Object();
+        state_->SetOwner(nullptr);
 
-        backend->Delete(object);
+        if (state_->Valid())
+        {
+            auto backend = state_->Backend();
+            NativeWidget object = state_->Object();
+
+            backend->Delete(object);
+        }
 
         state_->Invalidate();
     }
