@@ -11,10 +11,12 @@
 #include "lvgl/lvgl.h"
 #include "ui/font/font_manager.hpp"
 #include "ui/widget/container.hpp"
+#include "ui/widget/label.hpp"
 #include "ui/widget/screen.hpp"
 #include "ui/widget/screen_manager.hpp"
 #include "ui/widget/widget.hpp"
 #include "widget/widget_backend.hpp"
+#include "widget/widget_state.hpp"
 
 #include "lvgl/widget/lvgl_widget_access.hpp"
 #include "lvgl/widget/lvgl_widget_backend.hpp"
@@ -700,13 +702,13 @@ TEST_F(LvglWidgetTest, SetVisibleTogglesLvglHiddenFlag)
     auto *obj = static_cast<lv_obj_t *>(Native(*root));
     ASSERT_NE(obj, nullptr);
 
-    ASSERT_FALSE(lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN));
+    ASSERT_FALSE(lv_obj_is_hidden(obj));
 
     root->SetVisible(false);
-    EXPECT_TRUE(lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN));
+    EXPECT_TRUE(lv_obj_is_hidden(obj));
 
     root->SetVisible(true);
-    EXPECT_FALSE(lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN));
+    EXPECT_FALSE(lv_obj_is_hidden(obj));
 
     EXPECT_EQ(backend_->set_visible_count_, 2);
 }
@@ -1088,6 +1090,13 @@ protected:
         manager_ = std::make_unique<ui::ScreenManager>(backend_, runtime_);
     }
 
+    // 父级 State 的 Children 数量（关系树测试辅助）
+    // State() 返回引用且 state_ 为空时抛异常；Container 构造成功后 state_ 必然存在
+    static size_t parent_state_children_count(const ui::Container &parent)
+    {
+        return ui::LvglWidgetAccess::State(parent).Children().size();
+    }
+
     std::shared_ptr<ui::RuntimeState> runtime_;
     std::shared_ptr<MockWidgetBackend> backend_;
     std::unique_ptr<ui::ScreenManager> manager_;
@@ -1180,3 +1189,155 @@ TEST_F(ContainerTest, DeletingInvalidatedContainerDoesNotDoubleDelete)
 
     EXPECT_EQ(backend_->delete_count_, 1); // 没有第二次 Delete
 }
+
+// =====================================================================
+// 第五组：WidgetState 关系树（Owner / Parent / Children / Invalidate）
+// 通过 LvglWidgetAccess 的 friend 权限直接观察 WidgetState
+// =====================================================================
+
+// 关系项1：ParentChildRegistration —— 父级 Children 能找到子级 State
+TEST_F(ContainerTest, ParentChildRegistration)
+{
+    ui::Screen &screen = manager_->Create("S");
+    auto parent = std::make_unique<ui::Container>(screen);
+    auto child = std::make_unique<ui::Container>(static_cast<ui::Widget &>(*parent));
+
+    auto &parent_state = ui::LvglWidgetAccess::State(*parent);
+    auto &child_state = ui::LvglWidgetAccess::State(*child);
+
+    auto children = parent_state.Children();
+    ASSERT_EQ(children.size(), 1u);
+    EXPECT_EQ(children[0].get(), &child_state); // 父级 Children 含子级 State
+
+    auto back = child_state.Parent();
+    ASSERT_NE(back, nullptr);
+    EXPECT_EQ(back.get(), &parent_state); // 子级 Parent 指回父级 State
+
+    // Owner 指向各自的 Widget wrapper
+    EXPECT_EQ(parent_state.Owner(), parent.get());
+    EXPECT_EQ(child_state.Owner(), child.get());
+}
+
+// 关系项2：ChildDestruction —— 子级析构后父级 Children 不再包含它
+TEST_F(ContainerTest, ChildDestruction)
+{
+    ui::Screen &screen = manager_->Create("S");
+    auto parent = std::make_unique<ui::Container>(screen);
+
+    {
+        auto child = std::make_unique<ui::Container>(static_cast<ui::Widget &>(*parent));
+        ASSERT_EQ(parent_state_children_count(*parent), 1u);
+    } // child 析构：~Widget → Delete → Invalidate → DetachFromParent
+
+    EXPECT_EQ(parent_state_children_count(*parent), 0u);
+
+    auto children = ui::LvglWidgetAccess::State(*parent).Children();
+    EXPECT_TRUE(children.empty());
+    EXPECT_TRUE(ui::LvglWidgetAccess::State(*parent).Valid()); // 父级自身不受影响
+}
+
+// 关系项3：ParentNativeDeletion —— 父级 native 删除后子级 State 失效
+TEST_F(ContainerTest, ParentNativeDeletion)
+{
+    ui::Screen &screen = manager_->Create("S");
+    auto parent = std::make_unique<ui::Container>(screen);
+    auto child = std::make_unique<ui::Container>(static_cast<ui::Widget &>(*parent));
+    auto &child_state = ui::LvglWidgetAccess::State(*child);
+
+    backend_->Delete(Native(*parent)); // 外部删除父级 native → LVGL 级联删子级
+
+    EXPECT_FALSE(child->Valid());
+    EXPECT_FALSE(child_state.Valid()); // 子级 State 已失效
+    EXPECT_EQ(child_state.Parent(), nullptr);
+    EXPECT_EQ(child_state.Owner(), nullptr);
+
+    // 失效子级已从父级 Children 中摘除（DetachFromParent → RemoveChild）
+    auto &parent_state = ui::LvglWidgetAccess::State(*parent);
+    EXPECT_TRUE(parent_state.Children().empty());
+}
+
+// 关系项4：OwnerInvalidation —— Widget 析构后 Owner 为空
+TEST_F(ContainerTest, OwnerInvalidation)
+{
+    ui::Screen &screen = manager_->Create("S");
+    auto child = std::make_unique<ui::Container>(screen);
+    auto &child_state = ui::LvglWidgetAccess::State(*child);
+    EXPECT_EQ(child_state.Owner(), child.get());
+
+    child.reset(); // ~Widget → SetOwner(nullptr) → Delete → Invalidate
+
+    // State 对象本身仍被 shared_ptr 持有（Widget 析构不销毁 state_），
+    // 这里验证析构序列里 Owner 先被置空、Invalidate 后 Object/Owner 均为空
+    EXPECT_FALSE(child_state.Valid());
+    EXPECT_EQ(child_state.Owner(), nullptr);
+}
+
+// 关系项5：ParentInvalidation —— 父级失效后子级 Parent 为空
+TEST_F(ContainerTest, ParentInvalidation)
+{
+    ui::Screen &screen = manager_->Create("S");
+    auto parent = std::make_unique<ui::Container>(screen);
+    auto child = std::make_unique<ui::Container>(static_cast<ui::Widget &>(*parent));
+    auto &child_state = ui::LvglWidgetAccess::State(*child);
+    ASSERT_NE(child_state.Parent(), nullptr);
+
+    // 父级 wrapper 析构（native 级联删除子级 → 子级 State 先失效）
+    parent.reset();
+
+    EXPECT_FALSE(child->Valid());
+    EXPECT_EQ(child_state.Parent(), nullptr); // 子级 Parent 已清空
+    EXPECT_EQ(child_state.Owner(), nullptr);
+}
+
+// 关系项6：RepeatedInvalidation —— 多次 Invalidate 不崩溃
+TEST_F(ContainerTest, RepeatedInvalidation)
+{
+    ui::Screen &screen = manager_->Create("S");
+    auto container = std::make_unique<ui::Container>(screen);
+    auto &state = ui::LvglWidgetAccess::State(*container);
+    ASSERT_EQ(runtime_->ResourceCount(), 2u); // Screen + Container
+
+    state.Invalidate(); // 第一次：正常失效，令牌归还
+    EXPECT_FALSE(state.Valid());
+    EXPECT_EQ(runtime_->ResourceCount(), 1u); // 只剩 Screen
+
+    state.Invalidate(); // 第二次：Valid() 为假直接返回，不崩溃、不重复释放令牌
+    EXPECT_FALSE(state.Valid());
+    EXPECT_EQ(runtime_->ResourceCount(), 1u);
+
+    container.reset(); // ~Widget：state_ 已无效 → 跳过 Delete，只 SetOwner(nullptr)
+    EXPECT_EQ(backend_->delete_count_, 0); // 原生对象没有再被删（手动 Invalidate 不触发 Delete）
+    EXPECT_EQ(runtime_->ResourceCount(), 1u); // 只剩 Screen 的令牌
+}
+
+// 关系项7（重点场景）：C++ wrapper 与 native object 生命周期不一致 ——
+// 父级 wrapper 先析构（native 被级联删除），子级 wrapper 仍存活但已失效，
+// 之后再析构子级 wrapper：整棵关系树安全，不重复删除、不泄漏令牌。
+TEST_F(ContainerTest, ParentWrapperDestructsBeforeChildWrapper)
+{
+    ui::Screen &screen = manager_->Create("S");
+
+    auto parent = std::make_unique<ui::Container>(screen);
+    auto child = std::make_unique<ui::Label>(*parent);
+
+    auto &child_state = ui::LvglWidgetAccess::State(*child);
+    ASSERT_EQ(runtime_->ResourceCount(), 3u); // Screen + Container + Label
+
+    parent.reset();
+
+    // child wrapper 仍然存在，但 native object 已经被级联删除。
+    EXPECT_FALSE(child->Valid());
+    EXPECT_FALSE(child_state.Valid());
+    EXPECT_EQ(child_state.Parent(), nullptr);
+    EXPECT_EQ(runtime_->ResourceCount(), 1u); // Container/Label 令牌经回调归还，只剩 Screen
+
+    child.reset();
+
+    EXPECT_EQ(runtime_->ResourceCount(), 1u); // 已失效的 wrapper 不再归还令牌
+    EXPECT_EQ(backend_->delete_count_, 1);    // 只有 Container 的显式 Delete；Label 随 LVGL 级联，不经 Backend::Delete
+
+    manager_->Remove("S");
+    EXPECT_TRUE(backend_->live_.empty());     // Screen 删除后 live 集合清空
+    EXPECT_EQ(runtime_->ResourceCount(), 0u);
+}
+

@@ -11,4 +11,20 @@ namespace ui
 
         return static_cast<lv_obj_t *>(widget.state_->Object());
     }
+
+    WidgetState &LvglWidgetAccess::State(Widget &widget)
+    {
+        if (!widget.state_)
+            throw std::runtime_error("Widget state is unavailable");
+
+        return *widget.state_;
+    }
+
+    const WidgetState &LvglWidgetAccess::State(const Widget &widget)
+    {
+        if (!widget.state_)
+            throw std::runtime_error("Widget state is unavailable");
+
+        return *widget.state_;
+    }
 }
