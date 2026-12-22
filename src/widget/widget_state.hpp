@@ -3,12 +3,19 @@
 #include <vector>
 #include <memory>
 #include "ui/widget/widget.hpp"
+#include "ui/layout/layout_types.hpp"
 #include "widget_backend.hpp"
 #include "../core/runtime_resource.hpp"
 
 namespace ui
 {
     class RuntimeState;
+
+    struct WidgetLayoutState
+    {
+        SizePolicy size_policy{};
+        Size requested_size{};
+    };
 
     class WidgetState
     {
@@ -41,6 +48,16 @@ namespace ui
         void SetOwner(Widget *owner) noexcept
         {
             owner_ = owner;
+        }
+
+        WidgetLayoutState &LayoutState() noexcept
+        {
+            return layout_;
+        }
+
+        const WidgetLayoutState &LayoutState() const noexcept
+        {
+            return layout_;
         }
 
         const std::shared_ptr<WidgetBackend> &Backend() const noexcept
@@ -146,6 +163,7 @@ namespace ui
 
         NativeWidget object_{nullptr};
         Widget *owner_{nullptr};
+        WidgetLayoutState layout_;
 
         std::weak_ptr<WidgetState> parent_;
         std::vector<std::weak_ptr<WidgetState>> children_;

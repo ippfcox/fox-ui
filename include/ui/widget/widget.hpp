@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <cstdint>
+#include "ui/layout/layout_types.hpp"
 
 namespace ui
 {
@@ -33,12 +34,18 @@ namespace ui
         void SetVisible(bool visible);
         void SetOpacity(uint8_t opacity);
 
+        void SetSizePolicy(struct SizePolicy policy);
+        struct SizePolicy SizePolicy() const noexcept;
+        Size RequestedSize() const noexcept;
+
+        Size Measure(Size available) const;
+
     protected:
         Widget(std::shared_ptr<WidgetBackend> backend,
             std::shared_ptr<RuntimeState> runtime);
         explicit Widget(Widget &parent);
         Widget(Widget &parent, WidgetType type);
-        // void KeepAlive(std::shared_ptr<void> resource);
+        virtual Size MeasureContent(Size available) const;
 
     private:
         std::shared_ptr<WidgetState> state_;

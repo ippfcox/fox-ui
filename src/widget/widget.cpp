@@ -156,6 +156,8 @@ namespace ui
         if (!state_ || !state_->Valid())
             throw std::runtime_error("Widget is invalid");
 
+        state_->LayoutState().requested_size = {.width = width, .height = height};
+
         state_->Backend()->SetSize(state_->Object(), width, height);
     }
 
@@ -173,6 +175,40 @@ namespace ui
             throw std::runtime_error("Widget is invalid");
 
         state_->Backend()->SetOpacity(state_->Object(), opacity);
+    }
+
+    void Widget::SetSizePolicy(struct SizePolicy policy)
+    {
+        if (!state_ || !state_->Valid())
+            throw std::runtime_error("Widget is invalid");
+
+        state_->LayoutState().size_policy = policy;
+    }
+
+    struct SizePolicy Widget::SizePolicy() const noexcept
+    {
+        if (!state_)
+            return {};
+
+        return state_->LayoutState().size_policy;
+    }
+
+    Size Widget::RequestedSize() const noexcept
+    {
+        if (!state_)
+            return {};
+
+        return state_->LayoutState().requested_size;
+    }
+
+    Size Widget::Measure(Size available) const
+    {
+        return MeasureContent(available);
+    }
+
+    Size Widget::MeasureContent(Size available) const
+    {
+        return {};
     }
 
     // void Widget::KeepAlive(std::shared_ptr<void> resource)
