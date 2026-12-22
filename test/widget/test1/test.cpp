@@ -337,6 +337,29 @@ namespace
         }
     };
 
+    // 尺寸模型项7：覆盖 MeasureContent 验证虚函数分发与参数透传
+    class MeasuredWidget : public ui::Widget
+    {
+    public:
+        MeasuredWidget(std::shared_ptr<ui::WidgetBackend> backend,
+            std::shared_ptr<ui::RuntimeState> runtime)
+            : Widget(std::move(backend), std::move(runtime))
+        {
+        }
+
+        explicit MeasuredWidget(ui::Widget &parent)
+            : Widget(parent)
+        {
+        }
+
+    protected:
+        ui::Size MeasureContent(ui::Size available) const override
+        {
+            // 返回可用尺寸的一半：同时验证分发到了子类、且 available 原样传入
+            return ui::Size{available.width / 2, available.height / 2};
+        }
+    };
+
     // 假的原生字体指针：Mock 后端不解引用，只用来携带生命周期令牌
     ui::NativeFont FakeNativeFont()
     {
@@ -850,6 +873,143 @@ TEST_F(WidgetTest, FontHeldByWidgetIsNotReleasedEarly)
     font.reset(); // 外部句柄也释放后，资源才归零
     EXPECT_EQ(font_backend->live_count_, 0);
     EXPECT_EQ(runtime->ResourceCount(), 0u); // 令牌随 FontData 一起归还
+}
+
+// =====================================================================
+// Widget 尺寸模型（SizePolicy / RequestedSize / Measure）
+// =====================================================================
+
+// 尺寸项1：默认 SizePolicy —— horizontal / vertical 均为 Fixed
+TEST_F(WidgetTest, DefaultSizePolicyIsFixed)
+{
+    TestWidget root(backend_, runtime_);
+
+    auto policy = root.SizePolicy();
+    EXPECT_EQ(policy.horizontal, ui::SizeMode::Fixed);
+    EXPECT_EQ(policy.vertical, ui::SizeMode::Fixed);
+    EXPECT_EQ(policy, ui::SizePolicy{}); // 与默认构造值一致
+}
+
+// 尺寸项2：SetSizePolicy —— 设置后 SizePolicy() 返回一致
+TEST_F(WidgetTest, SetSizePolicyRoundTrips)
+{
+    TestWidget root(backend_, runtime_);
+
+    ui::SizePolicy policy;
+    policy.horizontal = ui::SizeMode::WrapContent;
+    policy.vertical = ui::SizeMode::Fill;
+    root.SetSizePolicy(policy);
+
+    EXPECT_EQ(root.SizePolicy(), policy);
+    EXPECT_EQ(root.SizePolicy().horizontal, ui::SizeMode::WrapContent);
+    EXPECT_EQ(root.SizePolicy().vertical, ui::SizeMode::Fill);
+
+    // 单轴修改：另一轴保持原值
+    ui::SizePolicy mixed;
+    mixed.horizontal = ui::SizeMode::Fixed;
+    mixed.vertical = ui::SizeMode::WrapContent;
+    root.SetSizePolicy(mixed);
+    EXPECT_EQ(root.SizePolicy(), mixed);
+}
+
+// 尺寸项3：默认 RequestedSize —— {0, 0}
+TEST_F(WidgetTest, DefaultRequestedSizeIsZero)
+{
+    TestWidget root(backend_, runtime_);
+
+    EXPECT_EQ(root.RequestedSize(), ui::Size{});
+    EXPECT_EQ(root.RequestedSize().width, 0);
+    EXPECT_EQ(root.RequestedSize().height, 0);
+}
+
+// 尺寸项4：SetSize —— RequestedSize 正确更新（C++ 侧），且后端调用不受影响
+TEST_F(WidgetTest, SetSizeUpdatesRequestedSize)
+{
+    TestWidget root(backend_, runtime_);
+    auto root_obj = backend_->last_created_;
+
+    root.SetSize(120, 80);
+
+    EXPECT_EQ(root.RequestedSize(), (ui::Size{120, 80}));
+    EXPECT_EQ(root.RequestedSize().width, 120);
+    EXPECT_EQ(root.RequestedSize().height, 80);
+
+    // 覆盖写
+    root.SetSize(10, 20);
+    EXPECT_EQ(root.RequestedSize(), (ui::Size{10, 20}));
+
+    // 后端照常收到调用（尺寸模型不拦截 SetSize 的透传）
+    EXPECT_EQ(backend_->set_size_count_, 2);
+    EXPECT_EQ(backend_->sizes_[root_obj].width, 10);
+    EXPECT_EQ(backend_->sizes_[root_obj].height, 20);
+}
+
+// 尺寸项5：SetSize —— native object 尺寸仍正常更新（真实 LVGL）
+// 注意：根对象（parent == nullptr）的 set_size 被 lv_obj_refr_size 跳过，
+// 尺寸验证用子对象；RequestedSize 与 native 尺寸保持一致。
+TEST_F(LvglWidgetTest, SetSizeStillUpdatesNativeObject)
+{
+    auto root = std::make_unique<TestWidget>(backend_, runtime_);
+    auto child = std::make_unique<TestWidget>(static_cast<ui::Widget &>(*root));
+    auto *child_obj = static_cast<lv_obj_t *>(Native(*child));
+    ASSERT_NE(child_obj, nullptr);
+
+    child->SetSize(120, 80);
+
+    lv_obj_update_layout(child_obj); // set_size 只写样式，coords 需布局刷新
+    EXPECT_EQ(lv_obj_get_width(child_obj), 120);
+    EXPECT_EQ(lv_obj_get_height(child_obj), 80);
+    EXPECT_EQ(child->RequestedSize(), (ui::Size{120, 80})); // C++ 侧同步更新
+}
+
+// 尺寸项6：Measure 默认实现 —— 返回 {0, 0}
+TEST_F(WidgetTest, MeasureDefaultReturnsZero)
+{
+    TestWidget root(backend_, runtime_);
+
+    EXPECT_EQ(root.Measure((ui::Size{200, 100})), ui::Size{});
+    EXPECT_EQ(root.Measure((ui::Size{0, 0})), ui::Size{});
+}
+
+// 尺寸项7：Measure 虚函数分发 —— 子类覆盖 MeasureContent 后返回子类结果
+TEST_F(WidgetTest, MeasureDispatchesToOverride)
+{
+    MeasuredWidget w(backend_, runtime_);
+
+    // available 原样传入子类（宽高各减半），验证分发 + 参数透传
+    EXPECT_EQ(w.Measure((ui::Size{100, 60})), (ui::Size{50, 30}));
+    EXPECT_EQ(w.Measure((ui::Size{99, 1})), (ui::Size{49, 0})); // 整数除法向下取整
+
+    // 基类默认实现不受影响
+    TestWidget plain(backend_, runtime_);
+    EXPECT_EQ(plain.Measure((ui::Size{100, 60})), ui::Size{});
+}
+
+// 尺寸项8：Widget Invalidate —— 不影响 C++ 侧已保存的尺寸状态
+// （native 被外部删除后 State 失效，但 size_policy / requested_size 仍可读）
+TEST_F(WidgetTest, InvalidateKeepsSizePolicyAndRequestedSize)
+{
+    TestWidget root(backend_, runtime_);
+    auto root_obj = backend_->last_created_;
+
+    ui::SizePolicy policy;
+    policy.horizontal = ui::SizeMode::Fill;
+    policy.vertical = ui::SizeMode::WrapContent;
+    root.SetSizePolicy(policy);
+    root.SetSize(64, 32);
+
+    backend_->Delete(root_obj); // 外部删除 → delete 回调触发 Invalidate
+    ASSERT_FALSE(root.Valid());
+
+    // 尺寸状态是 C++ 侧数据，Invalidate 不清除
+    EXPECT_EQ(root.SizePolicy(), policy);
+    EXPECT_EQ(root.RequestedSize(), (ui::Size{64, 32}));
+
+    // 但写入接口在失效后仍然拒绝（与项13 一致）
+    EXPECT_THROW(root.SetSizePolicy(ui::SizePolicy{}), std::runtime_error);
+    EXPECT_THROW(root.SetSize(1, 1), std::runtime_error);
+    EXPECT_EQ(root.SizePolicy(), policy);    // 异常后状态不变
+    EXPECT_EQ(root.RequestedSize(), (ui::Size{64, 32}));
 }
 
 // =====================================================================
