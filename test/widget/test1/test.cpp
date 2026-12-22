@@ -10,6 +10,7 @@
 
 #include "lvgl/lvgl.h"
 #include "ui/font/font_manager.hpp"
+#include "ui/layout/layout.hpp"
 #include "ui/widget/container.hpp"
 #include "ui/widget/label.hpp"
 #include "ui/widget/screen.hpp"
@@ -397,6 +398,24 @@ namespace
     };
 
     bool g_lvgl_inited = false;
+
+    // Container Layout 测试辅助：用析构计数验证 Layout 生命周期
+    class TestLayout : public ui::Layout
+    {
+    public:
+        explicit TestLayout(int &destroy_count) : destroy_count_(destroy_count) {}
+        ~TestLayout() override { ++destroy_count_; }
+
+        ui::Size Measure(const ui::Container &, ui::Size available) const override
+        {
+            return available;
+        }
+
+        void Arrange(ui::Container &, ui::Rect) const override {}
+
+    private:
+        int &destroy_count_;
+    };
 }
 
 // =====================================================================
@@ -1501,3 +1520,98 @@ TEST_F(ContainerTest, ParentWrapperDestructsBeforeChildWrapper)
     EXPECT_EQ(runtime_->ResourceCount(), 0u);
 }
 
+
+// =====================================================================
+// 第六组：Container Layout（SetLayout / Layout 所有权与生命周期）
+// =====================================================================
+
+// Layout 项1：新建 Container —— Layout() 返回 nullptr（含 const 重载）
+TEST_F(ContainerTest, NewContainerHasNoLayout)
+{
+    ui::Screen &screen = manager_->Create("S");
+    ui::Container container(screen);
+
+    EXPECT_EQ(container.Layout(), nullptr);
+
+    const ui::Container &const_container = container;
+    EXPECT_EQ(const_container.Layout(), nullptr); // const 重载同样可用
+}
+
+// Layout 项2：SetLayout 后能够获取同一个 Layout 对象
+TEST_F(ContainerTest, SetLayoutReturnsSameObject)
+{
+    ui::Screen &screen = manager_->Create("S");
+    ui::Container container(screen);
+
+    int destroyed = 0;
+    auto layout = std::make_unique<TestLayout>(destroyed);
+    auto *raw = layout.get();
+
+    container.SetLayout(std::move(layout));
+
+    EXPECT_EQ(container.Layout(), raw); // 取回同一个对象
+    EXPECT_FALSE(layout);               // 所有权已移入 Container
+    EXPECT_EQ(destroyed, 0);            // 没有意外析构
+
+    const ui::Container &const_container = container;
+    EXPECT_EQ(const_container.Layout(), raw); // const 访问返回同一指针
+}
+
+// Layout 项3：替换 Layout 后，旧 Layout 被析构
+TEST_F(ContainerTest, ReplacingLayoutDestroysOldOne)
+{
+    ui::Screen &screen = manager_->Create("S");
+
+    int destroyed = 0;
+    {
+        ui::Container container(screen);
+
+        auto first = std::make_unique<TestLayout>(destroyed);
+        auto *first_raw = first.get();
+        container.SetLayout(std::move(first));
+        EXPECT_EQ(container.Layout(), first_raw);
+
+        auto second = std::make_unique<TestLayout>(destroyed);
+        auto *second_raw = second.get();
+        container.SetLayout(std::move(second)); // 替换
+
+        EXPECT_EQ(container.Layout(), second_raw);
+        EXPECT_EQ(destroyed, 1); // 旧 Layout 在替换时立即析构
+    } // container 析构
+
+    EXPECT_EQ(destroyed, 2); // 第二个 Layout 随 Container 一起析构
+}
+
+// Layout 项4：SetLayout(nullptr) 能够移除 Layout
+TEST_F(ContainerTest, SetLayoutNullptrRemovesLayout)
+{
+    ui::Screen &screen = manager_->Create("S");
+    ui::Container container(screen);
+
+    int destroyed = 0;
+    auto first = std::make_unique<TestLayout>(destroyed);
+    auto *first_raw = first.get();
+    container.SetLayout(std::move(first));
+    ASSERT_EQ(container.Layout(), first_raw);
+
+    container.SetLayout(nullptr); // 移除
+
+    EXPECT_EQ(container.Layout(), nullptr);
+    EXPECT_EQ(destroyed, 1); // 旧 Layout 立即析构
+}
+
+// Layout 项5：Container 析构时，Layout 被正确析构
+TEST_F(ContainerTest, ContainerDestructionDestroysLayout)
+{
+    ui::Screen &screen = manager_->Create("S");
+
+    int destroyed = 0;
+    {
+        ui::Container container(screen);
+        auto layout = std::make_unique<TestLayout>(destroyed);
+        container.SetLayout(std::move(layout));
+        EXPECT_EQ(destroyed, 0);
+    } // container 离开作用域
+
+    EXPECT_EQ(destroyed, 1); // Layout 随 Container 一起析构
+}
